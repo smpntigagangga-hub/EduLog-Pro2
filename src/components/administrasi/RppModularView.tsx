@@ -1,0 +1,2132 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Save,
+  AlertTriangle,
+  CheckCircle2,
+  Sparkles,
+  BookOpen,
+  UserCheck,
+  Compass,
+  Layers,
+  ClipboardCheck,
+  FileSpreadsheet,
+  Table2,
+  ShieldCheck,
+  Printer,
+  Copy,
+  Check,
+  Loader2,
+  Search,
+  RefreshCw,
+  ExternalLink,
+  RotateCcw,
+  Cloud,
+  Download,
+} from 'lucide-react';
+import type {
+  AdminDocStatus,
+  CurriculumPlan,
+  EffectiveWeekPlan,
+  LearningMaterial,
+  LearningObjective,
+  LessonPlan,
+  RpmAlignmentReport,
+  RpmAssessmentModule,
+  RpmLearningDesign,
+  RpmLearningExperience,
+  RpmLkpdModule,
+  RpmModelKey,
+  RpmModuleHistoryEntry,
+  RpmModuleKey,
+  RpmModularData,
+  RpmRubricModule,
+  SchoolBackupConfig,
+  SchoolCalendar,
+  SchoolClass,
+  Semester,
+  TpAtpMappingDoc,
+  UserProfile,
+} from '../../types/edulog';
+import { createSafeId } from '../../types/edulog';
+import { auth, getInMemoryDriveAccessToken } from '../../lib/firebase';
+import { resolveSchoolId } from '../../utils/adminCalc';
+import { clearDraft, loadDraft, saveDraft } from '../../services/dataAdapter';
+import { getLocalDraftRecord } from '../../services/localHybridDb';
+import { loadLessonPlanFromDrive } from '../../services/googleDriveBackup';
+import {
+  buildEmptyExperienceForModel,
+  computeTotalMinutes,
+  createEmptyRpmData,
+  detectDefaultMinutesPerJp,
+  extractGradeLevel,
+  filterMaterialsForGradeAndSearch,
+  getElementNamesForTp,
+  getElementsForMaterial,
+  getLearningModelSpec,
+  getTpsForMaterialAndElement,
+  GRADE_LEVEL_OPTIONS,
+  GRADUATE_DIMENSIONS,
+  LEARNING_MODELS,
+  normalizeExperienceMinutes,
+  pushModuleHistory,
+  resolvePhaseFromGradeLevel,
+  syncRpmToFlatLessonPlanFields,
+  toFirestoreSafeTableRows,
+  type GradeLevel,
+  type MaterialElementLink,
+} from '../../utils/rppModels';
+import {
+  generateAlignmentLocally,
+  generateAssessmentLocally,
+  generateDesignLocally,
+  generateExperienceLocally,
+  generateLkpdLocally,
+  generateRubricLocally,
+  type RppModuleGenContext,
+} from '../../utils/rppLocalFallback';
+import { isStaticHostWithoutBackend, runTpAtpAsyncJob } from '../../utils/tpAtpApi';
+import { RppDashboard } from './rpp/RppDashboard';
+import { RppSectionShell } from './rpp/RppSectionShell';
+import { RppPrintPreview, type PrintPackageOption } from './rpp/RppPrintPreview';
+import {
+  AlignmentStagePanel,
+  AssessmentStagePanel,
+  ExperienceStagePanel,
+  LkpdStagePanel,
+  RubricStagePanel,
+  type StageKey,
+} from './rpp/RppStagePanels';
+
+interface RppModularViewProps {
+  user: UserProfile;
+  mode?: 'cloud' | 'demo';
+  activeClass: SchoolClass | null;
+  tps: LearningObjective[];
+  materials: LearningMaterial[];
+  curriculumPlans: CurriculumPlan[];
+  tpAtpMappings: TpAtpMappingDoc[];
+  effectiveWeeks: EffectiveWeekPlan[];
+  lessonPlans: LessonPlan[];
+  activeCalendar: SchoolCalendar | null;
+  onSaveRpp: (
+    rpp: LessonPlan,
+    summary: string,
+    options?: {
+      silent?: boolean;
+      skipRevision?: boolean;
+      onError?: (message: string, code: string) => void;
+    },
+  ) => Promise<boolean | void>;
+  onDeleteRpp: (id: string) => Promise<void>;
+  onArchiveRpp: (rpp: LessonPlan) => Promise<void>;
+  onSaveTemplateFromRpp: (rpp: LessonPlan) => Promise<void>;
+  onNavigateToTp?: () => void;
+  onOpenCpTpAtp?: () => void;
+  schoolBackupConfig?: SchoolBackupConfig | null;
+  notify: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+const STAGES: Array<{ key: StageKey; label: string; shortLabel: string; icon: typeof BookOpen }> = [
+  { key: 'source', label: '1. Materi & TP', shortLabel: 'Materi & TP', icon: BookOpen },
+  { key: 'identity', label: '2. Identitas & Dimensi', shortLabel: 'Identitas', icon: UserCheck },
+  { key: 'design', label: '3. Desain Pembelajaran', shortLabel: 'Desain', icon: Compass },
+  { key: 'experience', label: '4. Pengalaman Belajar', shortLabel: 'Pengalaman', icon: Layers },
+  { key: 'assessment', label: '5. Asesmen', shortLabel: 'Asesmen', icon: ClipboardCheck },
+  { key: 'lkpd', label: '6. LKPD', shortLabel: 'LKPD', icon: FileSpreadsheet },
+  { key: 'rubric', label: '7. Rubrik', shortLabel: 'Rubrik', icon: Table2 },
+  { key: 'alignment', label: '8. Validasi', shortLabel: 'Validasi', icon: ShieldCheck },
+  { key: 'preview', label: '9. Pratinjau & Simpan', shortLabel: 'Pratinjau', icon: Printer },
+];
+
+export function RppModularView({
+  user,
+  mode = 'cloud',
+  activeClass,
+  tps,
+  materials,
+  tpAtpMappings,
+  effectiveWeeks,
+  lessonPlans,
+  activeCalendar,
+  onSaveRpp,
+  onDeleteRpp,
+  onArchiveRpp,
+  onSaveTemplateFromRpp,
+  onNavigateToTp,
+  onOpenCpTpAtp,
+  schoolBackupConfig,
+  notify,
+}: RppModularViewProps) {
+  const [viewMode, setViewMode] = useState<'dashboard' | 'editor'>('dashboard');
+  const [activeStage, setActiveStage] = useState<StageKey>('source');
+  const [draft, setDraft] = useState<LessonPlan | null>(null);
+  const [isEditingMap, setIsEditingMap] = useState<Record<string, boolean>>({});
+  const [generatingKey, setGeneratingKey] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [saveState, setSaveState] = useState<'idle' | 'waiting' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [materialSearch, setMaterialSearch] = useState('');
+  const [recoverableBackup, setRecoverableBackup] = useState<{
+    payload: LessonPlan;
+    savedAt: string;
+  } | null>(null);
+
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const savingRef = useRef(false);
+  const editVersionRef = useRef(0);
+  const latestDraftRef = useRef<LessonPlan | null>(null);
+  const queuedSaveRef = useRef<{
+    plan: LessonPlan;
+    summary: string;
+    options?: { silent?: boolean; skipRevision?: boolean };
+    version: number;
+    resolvers: Array<(ok: boolean) => void>;
+  } | null>(null);
+
+  useEffect(() => {
+    latestDraftRef.current = draft;
+  }, [draft]);
+
+  // Keep open draft's Google Drive metadata synchronized when parent updates lessonPlans
+  useEffect(() => {
+    if (!draft) return;
+    const latest = lessonPlans.find((p) => p.id === draft.id);
+    if (!latest) return;
+    if (
+      latest.driveFileId !== draft.driveFileId ||
+      latest.driveSyncStatus !== draft.driveSyncStatus ||
+      latest.driveWebViewLink !== draft.driveWebViewLink ||
+      latest.driveSyncedAt !== draft.driveSyncedAt
+    ) {
+      setDraft((prev) =>
+        prev && prev.id === latest.id
+          ? {
+              ...prev,
+              driveFileId: latest.driveFileId,
+              driveFolderId: latest.driveFolderId,
+              driveWebViewLink: latest.driveWebViewLink,
+              driveSyncedAt: latest.driveSyncedAt,
+              driveSyncStatus: latest.driveSyncStatus,
+              driveChecksumSha256: latest.driveChecksumSha256,
+              storageMode: latest.storageMode,
+            }
+          : prev,
+      );
+    }
+  }, [lessonPlans, draft]);
+
+  const handleDownloadRppJson = useCallback((plan: LessonPlan) => {
+    const safeName = (plan.title || plan.id || 'rpp_modular')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 60);
+    const json = JSON.stringify(plan, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `edulog_${safeName}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify('success', 'File JSON RPP/RPM berhasil diunduh ke perangkat Anda.');
+  }, [notify]);
+
+  const defaultMinutesPerJp = detectDefaultMinutesPerJp(user.educationLevel);
+
+  const createNewDraft = useCallback((): LessonPlan => {
+    const now = new Date().toISOString();
+    const initialGrade: GradeLevel = extractGradeLevel(activeClass?.name) || 'VII';
+    const academicYear = activeCalendar?.academicYear || activeClass?.academicYear || '2025/2026';
+    const semester: Semester = activeCalendar?.semester || activeClass?.semester || 'Ganjil';
+    const phase = resolvePhaseFromGradeLevel(initialGrade);
+    const defaultSubject = user.subject || activeClass?.subject || 'Belum Dipilih';
+    const jpCount = 2;
+    const totalMinutes = computeTotalMinutes(jpCount, defaultMinutesPerJp);
+    return {
+      id: createSafeId('rpp'),
+      ownerId: user.uid,
+      schoolId: resolveSchoolId(user),
+      title: 'RPP/RPM Baru — Pertemuan 1',
+      subject: defaultSubject,
+      phase,
+      classId: undefined,
+      className: initialGrade,
+      academicYear,
+      semester,
+      planScope: 'meeting',
+      meetingNumber: 'Pertemuan 1',
+      jpCount,
+      minutesPerJp: defaultMinutesPerJp,
+      totalMinutes,
+      timeAllocation: `${jpCount} JP × ${defaultMinutesPerJp} menit (${totalMinutes} menit)`,
+      meetingCount: 1,
+      tpIds: [],
+      materialIds: [],
+      materialNames: [],
+      graduateDimensions: [],
+      status: 'draft',
+      calendarVersion: activeCalendar?.version,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      rpmData: createEmptyRpmData({
+        schoolName: user.letterhead?.schoolName || user.schoolName,
+        teacherName: user.fullName,
+        teacherNip: user.nip || '',
+        totalMinutes,
+      }),
+    };
+  }, [activeCalendar, activeClass, defaultMinutesPerJp, user]);
+
+  const openEditor = useCallback(
+    (plan: LessonPlan, initialStage: StageKey = 'source') => {
+      const normalizedGrade = extractGradeLevel(plan.className) || 'VII';
+      const normalized: LessonPlan = {
+        ...plan,
+        classId: undefined,
+        className: normalizedGrade,
+        phase: plan.phase || resolvePhaseFromGradeLevel(normalizedGrade),
+        jpCount: plan.jpCount || 2,
+        minutesPerJp: plan.minutesPerJp || defaultMinutesPerJp,
+        totalMinutes:
+          plan.totalMinutes ||
+          computeTotalMinutes(plan.jpCount || 2, plan.minutesPerJp || defaultMinutesPerJp),
+        graduateDimensions: plan.graduateDimensions || [],
+        materialIds: plan.materialIds || [],
+        materialNames: plan.materialNames || [],
+        tpIds: plan.tpIds || [],
+        rpmData:
+          plan.rpmData ||
+          createEmptyRpmData({
+            schoolName: user.letterhead?.schoolName || user.schoolName,
+            teacherName: user.fullName,
+            teacherNip: user.nip || '',
+            totalMinutes: plan.totalMinutes || computeTotalMinutes(2, defaultMinutesPerJp),
+          }),
+      };
+
+      const localBackup = loadDraft<LessonPlan>(`rpp_${plan.id}`);
+      if (
+        localBackup?.payload &&
+        localBackup.savedAt &&
+        localBackup.savedAt.localeCompare(plan.updatedAt || '') > 0
+      ) {
+        setRecoverableBackup(localBackup);
+      } else {
+        setRecoverableBackup(null);
+      }
+
+      editVersionRef.current = 0;
+      setMaterialSearch('');
+      setDraft(normalized);
+      latestDraftRef.current = normalized;
+      setActiveStage(initialStage);
+      setSaveState('idle');
+      setSaveError(null);
+      setViewMode('editor');
+
+      // Check IndexedDB draft asynchronously for lossless recovery (e.g. if Firestore only held compact index)
+      void getLocalDraftRecord<LessonPlan>(`rpp_${plan.id}`).then((idbRec) => {
+        if (!idbRec?.payload) return;
+        const idbNewer = (idbRec.updatedAt || '').localeCompare(plan.updatedAt || '') > 0;
+        const missingRpmData = !normalized.rpmData?.learningDesign && !normalized.rpmData?.learningExperience;
+        if (idbNewer || (missingRpmData && Boolean(idbRec.payload.rpmData))) {
+          if (editVersionRef.current === 0 && latestDraftRef.current?.id === plan.id) {
+            if (missingRpmData && idbRec.payload.rpmData) {
+              const restored = { ...normalized, rpmData: idbRec.payload.rpmData };
+              setDraft(restored);
+              latestDraftRef.current = restored;
+            } else if (idbNewer) {
+              setRecoverableBackup({ payload: idbRec.payload, savedAt: idbRec.updatedAt });
+            }
+          }
+        }
+      });
+
+      // Hydrate latest lossless RPP JSON directly from connected school Google Drive when available
+      if (plan.driveFileId && getInMemoryDriveAccessToken()) {
+        void loadLessonPlanFromDrive(plan.driveFileId)
+          .then((drivePlan) => {
+            if (editVersionRef.current !== 0 || latestDraftRef.current?.id !== plan.id) return;
+            const driveNewer =
+              (drivePlan.updatedAt || '').localeCompare(plan.updatedAt || '') >= 0;
+            const localMissingRpm =
+              !latestDraftRef.current?.rpmData?.learningDesign &&
+              Boolean(drivePlan.rpmData?.learningDesign);
+            if (driveNewer || localMissingRpm) {
+              const merged: LessonPlan = {
+                ...normalized,
+                ...drivePlan,
+                id: plan.id,
+                ownerId: plan.ownerId,
+                schoolId: plan.schoolId,
+                driveFileId: plan.driveFileId,
+                driveFolderId: drivePlan.driveFolderId || plan.driveFolderId,
+                driveWebViewLink: drivePlan.driveWebViewLink || plan.driveWebViewLink,
+                driveSyncStatus: 'synced',
+                storageMode: 'google_drive',
+              };
+              setDraft(merged);
+              latestDraftRef.current = merged;
+            }
+          })
+          .catch(() => {
+            // Non-fatal; editor keeps Firestore/IndexedDB copy safely
+          });
+      }
+    },
+    [defaultMinutesPerJp, user],
+  );
+
+  const handleDuplicateNextMeeting = async (plan: LessonPlan) => {
+    const now = new Date().toISOString();
+    const match = (plan.meetingNumber || '').match(/(\d+)/);
+    const nextNum = match ? Number(match[1]) + 1 : 2;
+    const nextMeetingLabel = `Pertemuan ${nextNum}`;
+    const copy: LessonPlan = {
+      ...plan,
+      id: createSafeId('rpp'),
+      schoolId: resolveSchoolId(user),
+      classId: undefined,
+      className: extractGradeLevel(plan.className) || 'VII',
+      title: `${plan.title.replace(/Pertemuan\s*\d+/i, '').trim()} — ${nextMeetingLabel}`,
+      meetingNumber: nextMeetingLabel,
+      status: 'draft',
+      version: 1,
+      isArchived: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const ok = await onSaveRpp(copy, `Duplikasi untuk ${nextMeetingLabel}`);
+    if (ok !== false) {
+      openEditor(copy, 'identity');
+    }
+  };
+
+  // Current grade level strictly normalized as VII / VIII / IX
+  const currentGradeLevel: GradeLevel = useMemo(
+    () => extractGradeLevel(draft?.className) || 'VII',
+    [draft?.className],
+  );
+
+  // Stage 1 Step B: Real LearningMaterial options filtered by grade & search (unrestricted materials kept!)
+  const filteredMaterials = useMemo(() => {
+    if (!draft) return [];
+    return filterMaterialsForGradeAndSearch({
+      materials,
+      gradeLevel: currentGradeLevel,
+      teacherSubject: user.subject,
+      isAdmin: user.role === 'admin',
+      searchQuery: materialSearch,
+    });
+  }, [draft, materials, currentGradeLevel, user.subject, user.role, materialSearch]);
+
+  // Selected material (single primary source driving subject, elements, and TPs)
+  const selectedMaterial = useMemo<LearningMaterial | null>(() => {
+    if (!draft || !draft.materialIds || draft.materialIds.length === 0) return null;
+    const primaryId = draft.materialIds[0];
+    return materials.find((m) => m.id === primaryId) || null;
+  }, [draft, materials]);
+
+  // Stage 1 Step C: Subject automatically derived from selected material (NEVER typed manually!)
+  const autoSubject = useMemo(() => {
+    if (!selectedMaterial) return '';
+    return (selectedMaterial.subject || '').trim();
+  }, [selectedMaterial]);
+
+  // Stage 1 Step D: STRICT ID-based elements linked ONLY to selectedMaterial.id
+  const elementOptions = useMemo<MaterialElementLink[]>(() => {
+    if (!selectedMaterial) return [];
+    return getElementsForMaterial(selectedMaterial, tpAtpMappings, tps);
+  }, [selectedMaterial, tpAtpMappings, tps]);
+
+  const selectedElementOption = useMemo<MaterialElementLink | null>(() => {
+    if (!draft?.element || elementOptions.length === 0) return null;
+    const target = draft.element.trim().toLowerCase();
+    return elementOptions.find((e) => e.element.trim().toLowerCase() === target) || null;
+  }, [draft?.element, elementOptions]);
+
+  // All TPs genuinely connected to selectedMaterial (used for empty-state distinction)
+  const materialAllTps = useMemo(() => {
+    if (!selectedMaterial) return [];
+    return getTpsForMaterialAndElement(selectedMaterial, null, tps);
+  }, [selectedMaterial, tps]);
+
+  // Stage 1 Step E: TPs strictly filtered by selectedMaterial AND selectedElementOption (if chosen)
+  const filteredStageTps = useMemo(() => {
+    if (!selectedMaterial) return [];
+    return getTpsForMaterialAndElement(selectedMaterial, selectedElementOption, tps);
+  }, [selectedMaterial, selectedElementOption, tps]);
+
+  const selectedTps = useMemo(() => {
+    if (!draft) return [];
+    const set = new Set(draft.tpIds);
+    return tps.filter((t) => set.has(t.id));
+  }, [draft, tps]);
+
+  const effectiveWeeksRef = useMemo(() => {
+    if (!draft) return '';
+    const norm = (s?: string) => (s || '').trim().toLowerCase();
+    const targetSubj = autoSubject || draft.subject;
+    const match = effectiveWeeks.find(
+      (ew) =>
+        norm(ew.subject) === norm(targetSubj) &&
+        ew.semester === draft.semester &&
+        ew.academicYear === draft.academicYear,
+    );
+    return match
+      ? `${match.jpPerWeek} JP/minggu · ${match.meetingsPerWeek} pertemuan/minggu (Kalender v${match.calendarVersion})`
+      : '';
+  }, [draft, autoSubject, effectiveWeeks]);
+
+  const mutateDraft = useCallback((updater: (prev: LessonPlan) => LessonPlan) => {
+    editVersionRef.current += 1;
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      latestDraftRef.current = next;
+      // Always back up locally immediately so work is never lost on network/permission failure
+      saveDraft(`rpp_${next.id}`, next);
+      return next;
+    });
+    setSaveError(null);
+    setSaveState('waiting');
+  }, []);
+
+  const drainSaveQueue = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      while (queuedSaveRef.current) {
+        const job = queuedSaveRef.current;
+        queuedSaveRef.current = null;
+
+        setSaveState('saving');
+        setSaveError(null);
+
+        // Guard auth readiness in cloud mode before writing
+        if (mode === 'cloud' && !auth.currentUser) {
+          saveDraft(`rpp_${job.plan.id}`, job.plan);
+          const msg =
+            'Sesi login Firebase belum aktif. Draf tersimpan di perangkat; silakan login ulang lalu tekan Coba Simpan Lagi.';
+          setSaveError(msg);
+          setSaveState('error');
+          job.resolvers.forEach((resolve) => resolve(false));
+          break;
+        }
+
+        const now = new Date().toISOString();
+        const synced = syncRpmToFlatLessonPlanFields({
+          ...job.plan,
+          version: job.options?.skipRevision ? Math.max(1, job.plan.version || 1) : (job.plan.version || 1) + 1,
+          updatedAt: now,
+        });
+
+        let capturedErr = '';
+        const ok = await onSaveRpp(synced, job.summary, {
+          ...job.options,
+          onError: (msg) => {
+            capturedErr = msg;
+          },
+        });
+
+        if (ok !== false) {
+          // Only mark as saved & clear local backup if no newer local edits happened while saving
+          if (editVersionRef.current === job.version) {
+            clearDraft(`rpp_${synced.id}`);
+            setDraft((prev) => (prev && prev.id === synced.id ? { ...prev, version: synced.version, updatedAt: synced.updatedAt } : prev));
+            setSaveError(null);
+            setSaveState('saved');
+          } else {
+            setSaveState('waiting');
+          }
+          job.resolvers.forEach((resolve) => resolve(true));
+        } else {
+          // Keep local backup intact so user never loses changes
+          saveDraft(`rpp_${job.plan.id}`, latestDraftRef.current || job.plan);
+          const fallbackMsg =
+            capturedErr ||
+            'Gagal menyimpan ke database. Draf lokal Anda tetap aman — tekan Coba Simpan Lagi.';
+          setSaveError(fallbackMsg);
+          setSaveState('error');
+          job.resolvers.forEach((resolve) => resolve(false));
+        }
+      }
+    } finally {
+      savingRef.current = false;
+    }
+  }, [mode, onSaveRpp]);
+
+  const persistDraft = useCallback(
+    (
+      planToSave: LessonPlan,
+      summary: string,
+      options?: { silent?: boolean; skipRevision?: boolean },
+    ): Promise<boolean> => {
+      return new Promise<boolean>((resolve) => {
+        if (autoSaveTimerRef.current) {
+          clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        const version = editVersionRef.current;
+        saveDraft(`rpp_${planToSave.id}`, planToSave);
+        const existingResolvers = queuedSaveRef.current?.resolvers || [];
+        queuedSaveRef.current = {
+          plan: planToSave,
+          summary,
+          options,
+          version,
+          resolvers: [...existingResolvers, resolve],
+        };
+        void drainSaveQueue();
+      });
+    },
+    [drainSaveQueue],
+  );
+
+  // Debounced auto-save: fires only while in 'waiting' state, serialized through drainSaveQueue
+  useEffect(() => {
+    if (viewMode !== 'editor' || !draft || saveState !== 'waiting' || generatingKey) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(() => {
+      const current = latestDraftRef.current;
+      if (!current) return;
+      void persistDraft(current, 'Simpan otomatis perubahan RPP/RPM', {
+        silent: true,
+        skipRevision: true,
+      });
+    }, 1500);
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [draft, saveState, viewMode, generatingKey, persistDraft]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, []);
+
+  const buildAiContext = useCallback((): RppModuleGenContext | null => {
+    if (!draft) return null;
+    const design = draft.rpmData?.learningDesign;
+    const selectedModel: RpmModelKey = design?.selectedModel || 'PBL';
+    const totalMinutes = computeTotalMinutes(draft.jpCount || 2, draft.minutesPerJp || defaultMinutesPerJp);
+    return {
+      subject: draft.subject,
+      phase: draft.phase,
+      className: draft.className || '',
+      semester: draft.semester,
+      academicYear: draft.academicYear,
+      element: draft.element || '',
+      cpText: design?.cpTextSnapshot || selectedElementOption?.cpText || '',
+      materialNames: draft.materialNames || [],
+      materialDescription: draft.rpmData?.materialDescription || '',
+      tps: selectedTps.map((t) => ({
+        id: t.id,
+        code: t.code,
+        description: t.description,
+        indicators: t.indicators,
+      })),
+      atpSteps: (design?.atpSteps || selectedElementOption?.atpSteps || []).map((a) => ({
+        label: a.label,
+        element: a.element,
+      })),
+      jpCount: draft.jpCount || 2,
+      minutesPerJp: draft.minutesPerJp || defaultMinutesPerJp,
+      totalMinutes,
+      meetingCount: draft.meetingCount || 1,
+      meetingLabel: draft.meetingNumber,
+      selectedModel,
+      customModelName: design?.customModelName,
+      graduateDimensions: draft.graduateDimensions || [],
+      teacherNotes: draft.notes,
+      existingDesign: draft.rpmData?.learningDesign,
+      existingExperience: draft.rpmData?.learningExperience,
+      existingAssessment: draft.rpmData?.assessmentModule,
+      existingLkpd: draft.rpmData?.lkpd,
+      existingRubric: draft.rpmData?.rubric,
+    };
+  }, [draft, defaultMinutesPerJp, selectedElementOption, selectedTps]);
+
+  const applyModuleResult = useCallback(
+    async (
+      moduleKey: Exclude<RpmModuleKey, 'identity'>,
+      engine: 'ai' | 'local',
+      result: unknown,
+    ) => {
+      const baseDraft = latestDraftRef.current || draft;
+      if (!baseDraft) return;
+      const labels: Record<string, string> = {
+        design: 'Desain Pembelajaran',
+        experience: 'Pengalaman Belajar',
+        assessment: 'Asesmen Pembelajaran',
+        lkpd: 'LKPD',
+        rubric: 'Rubrik Penilaian',
+        alignment: 'Validasi Keselarasan',
+      };
+      const rpmPrev: RpmModularData = baseDraft.rpmData || {};
+      const snapshotToSave =
+        moduleKey === 'design'
+          ? rpmPrev.learningDesign
+          : moduleKey === 'experience'
+            ? rpmPrev.learningExperience
+            : moduleKey === 'assessment'
+              ? rpmPrev.assessmentModule
+              : moduleKey === 'lkpd'
+                ? rpmPrev.lkpd
+                : moduleKey === 'rubric'
+                  ? rpmPrev.rubric
+                  : rpmPrev.alignmentReport;
+
+      let nextRpm: RpmModularData = snapshotToSave
+        ? pushModuleHistory(
+            rpmPrev,
+            moduleKey,
+            rpmPrev.moduleMeta?.[moduleKey]?.engine || 'manual',
+            `Versi sebelum regenerate (${labels[moduleKey]})`,
+            snapshotToSave,
+          )
+        : { ...rpmPrev };
+
+      if (moduleKey === 'design') {
+        const d = result as RpmLearningDesign;
+        nextRpm.learningDesign = {
+          ...d,
+          atpSteps: rpmPrev.learningDesign?.atpSteps || selectedElementOption?.atpSteps || [],
+          cpTextSnapshot: d.cpTextSnapshot || selectedElementOption?.cpText || '',
+        };
+      } else if (moduleKey === 'experience') {
+        nextRpm.learningExperience = result as RpmLearningExperience;
+      } else if (moduleKey === 'assessment') {
+        nextRpm.assessmentModule = result as RpmAssessmentModule;
+      } else if (moduleKey === 'lkpd') {
+        const lkpdRaw = result as RpmLkpdModule;
+        nextRpm.lkpd = lkpdRaw?.workspaceTable
+          ? {
+              ...lkpdRaw,
+              workspaceTable: {
+                ...lkpdRaw.workspaceTable,
+                rows: toFirestoreSafeTableRows(lkpdRaw.workspaceTable.rows),
+              },
+            }
+          : lkpdRaw;
+      } else if (moduleKey === 'rubric') {
+        nextRpm.rubric = result as RpmRubricModule;
+      } else if (moduleKey === 'alignment') {
+        nextRpm.alignmentReport = result as RpmAlignmentReport;
+      }
+
+      nextRpm = {
+        ...nextRpm,
+        moduleMeta: {
+          ...(nextRpm.moduleMeta || {}),
+          [moduleKey]: {
+            ...(nextRpm.moduleMeta?.[moduleKey] || {}),
+            updatedAt: new Date().toISOString(),
+            engine,
+          },
+        },
+      };
+
+      const nextPlan: LessonPlan = { ...baseDraft, rpmData: nextRpm };
+      editVersionRef.current += 1;
+      latestDraftRef.current = nextPlan;
+      saveDraft(`rpp_${nextPlan.id}`, nextPlan);
+      setDraft(nextPlan);
+      const ok = await persistDraft(
+        nextPlan,
+        `${engine === 'ai' ? 'AI Gemini' : 'Mode Lokal'} memperbarui modul ${labels[moduleKey]}`,
+        { silent: true },
+      );
+      if (ok) {
+        notify(
+          'success',
+          engine === 'ai'
+            ? `Modul ${labels[moduleKey]} berhasil dihasilkan AI dan disimpan.`
+            : `Modul ${labels[moduleKey]} disusun via Mode Lokal (Gratis) dan disimpan.`,
+        );
+      } else {
+        notify(
+          'error',
+          `Modul ${labels[moduleKey]} sudah dibuat di editor & cadangan perangkat, namun belum tersimpan ke database. Periksa pesan error di bagian atas lalu tekan Coba Simpan Lagi.`,
+        );
+      }
+    },
+    [draft, notify, persistDraft, selectedElementOption],
+  );
+
+  const handleGenerateModule = useCallback(
+    async (moduleKey: Exclude<RpmModuleKey, 'identity'>) => {
+      const ctx = buildAiContext();
+      if (!ctx || ctx.tps.length === 0) {
+        notify('error', 'Pilih minimal 1 Tujuan Pembelajaran (TP) pada tahap 1 terlebih dahulu.');
+        setActiveStage('source');
+        return;
+      }
+      setGeneratingKey(moduleKey);
+      setElapsedSec(0);
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const runLocal = () => {
+        if (moduleKey === 'design') return generateDesignLocally(ctx);
+        if (moduleKey === 'experience') return generateExperienceLocally(ctx);
+        if (moduleKey === 'assessment') return generateAssessmentLocally(ctx);
+        if (moduleKey === 'lkpd') return generateLkpdLocally(ctx);
+        if (moduleKey === 'rubric') return generateRubricLocally(ctx);
+        return generateAlignmentLocally(ctx);
+      };
+
+      try {
+        if (isStaticHostWithoutBackend()) {
+          const localData = runLocal();
+          await applyModuleResult(moduleKey, 'local', localData);
+          return;
+        }
+        const modelSpec = getLearningModelSpec(ctx.selectedModel);
+        const apiRes = await runTpAtpAsyncJob<unknown>(
+          '/api/rpp/generate-module/start',
+          {
+            module: moduleKey,
+            context: {
+              ...ctx,
+              modelSyntax: modelSpec.syntax,
+            },
+          },
+          (sec) => setElapsedSec(sec),
+          controller.signal,
+        );
+        if (apiRes.ok) {
+          await applyModuleResult(moduleKey, 'ai', apiRes.data);
+        } else {
+          notify('info', `${apiRes.error} Menggunakan Mode Lokal (Gratis) sebagai cadangan.`);
+          await applyModuleResult(moduleKey, 'local', runLocal());
+        }
+      } finally {
+        setGeneratingKey(null);
+        setElapsedSec(0);
+      }
+    },
+    [applyModuleResult, buildAiContext, notify],
+  );
+
+  const handleSaveSingleModule = async (moduleKey: RpmModuleKey, label: string) => {
+    const baseDraft = latestDraftRef.current || draft;
+    if (!baseDraft) return;
+    const prevRpm = baseDraft.rpmData || {};
+    const snap =
+      moduleKey === 'design'
+        ? prevRpm.learningDesign
+        : moduleKey === 'experience'
+          ? prevRpm.learningExperience
+          : moduleKey === 'assessment'
+            ? prevRpm.assessmentModule
+            : moduleKey === 'lkpd'
+              ? prevRpm.lkpd
+              : moduleKey === 'rubric'
+                ? prevRpm.rubric
+                : moduleKey === 'alignment'
+                  ? prevRpm.alignmentReport
+                  : undefined;
+
+    const nextRpm = snap
+      ? pushModuleHistory(prevRpm, moduleKey, 'manual', `Simpan manual ${label}`, snap)
+      : prevRpm;
+    const nextPlan: LessonPlan = { ...baseDraft, rpmData: nextRpm };
+    editVersionRef.current += 1;
+    latestDraftRef.current = nextPlan;
+    saveDraft(`rpp_${nextPlan.id}`, nextPlan);
+    setDraft(nextPlan);
+    setIsEditingMap((m) => ({ ...m, [moduleKey]: false }));
+    const ok = await persistDraft(nextPlan, `Menyimpan modul ${label}`, { silent: true });
+    if (ok) {
+      notify('success', `Modul ${label} disimpan.`);
+    } else {
+      notify('error', `Modul ${label} belum tersimpan ke database. Draf lokal tetap aman — silakan tekan Coba Simpan Lagi.`);
+    }
+  };
+
+  const handleResetSingleModule = async (moduleKey: Exclude<RpmModuleKey, 'identity'>, label: string) => {
+    const baseDraft = latestDraftRef.current || draft;
+    if (!baseDraft) return;
+    const nextRpm: RpmModularData = { ...(baseDraft.rpmData || {}) };
+    if (moduleKey === 'design') {
+      nextRpm.learningDesign = createEmptyRpmData({
+        schoolName: nextRpm.schoolName || user.schoolName,
+        teacherName: nextRpm.teacherName || user.fullName,
+        totalMinutes: baseDraft.totalMinutes || 80,
+      }).learningDesign;
+    } else if (moduleKey === 'experience') {
+      nextRpm.learningExperience = buildEmptyExperienceForModel(
+        nextRpm.learningDesign?.selectedModel || 'PBL',
+        baseDraft.totalMinutes || 80,
+        selectedTps.map((t) => t.code),
+      );
+    } else if (moduleKey === 'assessment') {
+      delete nextRpm.assessmentModule;
+    } else if (moduleKey === 'lkpd') {
+      delete nextRpm.lkpd;
+    } else if (moduleKey === 'rubric') {
+      delete nextRpm.rubric;
+    } else if (moduleKey === 'alignment') {
+      delete nextRpm.alignmentReport;
+    }
+    const nextPlan: LessonPlan = { ...baseDraft, rpmData: nextRpm };
+    editVersionRef.current += 1;
+    latestDraftRef.current = nextPlan;
+    saveDraft(`rpp_${nextPlan.id}`, nextPlan);
+    setDraft(nextPlan);
+    const ok = await persistDraft(nextPlan, `Reset modul ${label}`, { silent: true });
+    if (ok) {
+      notify('info', `Modul ${label} direset. Modul lainnya tetap aman.`);
+    } else {
+      notify('error', `Modul ${label} direset di editor, namun belum tersimpan ke database.`);
+    }
+  };
+
+  const handleRestoreVersion = async (
+    moduleKey: Exclude<RpmModuleKey, 'identity'>,
+    entry: RpmModuleHistoryEntry,
+  ) => {
+    const baseDraft = latestDraftRef.current || draft;
+    if (!baseDraft) return;
+    const nextRpm: RpmModularData = { ...(baseDraft.rpmData || {}) };
+    if (moduleKey === 'design') nextRpm.learningDesign = entry.snapshot as RpmLearningDesign;
+    if (moduleKey === 'experience') nextRpm.learningExperience = entry.snapshot as RpmLearningExperience;
+    if (moduleKey === 'assessment') nextRpm.assessmentModule = entry.snapshot as RpmAssessmentModule;
+    if (moduleKey === 'lkpd') {
+      const lkpdSnap = entry.snapshot as RpmLkpdModule;
+      nextRpm.lkpd = lkpdSnap?.workspaceTable
+        ? {
+            ...lkpdSnap,
+            workspaceTable: {
+              ...lkpdSnap.workspaceTable,
+              rows: toFirestoreSafeTableRows(lkpdSnap.workspaceTable.rows),
+            },
+          }
+        : lkpdSnap;
+    }
+    if (moduleKey === 'rubric') nextRpm.rubric = entry.snapshot as RpmRubricModule;
+    if (moduleKey === 'alignment') nextRpm.alignmentReport = entry.snapshot as RpmAlignmentReport;
+    const nextPlan: LessonPlan = { ...baseDraft, rpmData: nextRpm };
+    editVersionRef.current += 1;
+    latestDraftRef.current = nextPlan;
+    saveDraft(`rpp_${nextPlan.id}`, nextPlan);
+    setDraft(nextPlan);
+    const ok = await persistDraft(nextPlan, `Memulihkan versi modul ${moduleKey}`, { silent: true });
+    if (ok) {
+      notify('success', 'Versi modul sebelumnya berhasil dipulihkan.');
+    } else {
+      notify('error', 'Versi dipulihkan di editor, namun belum tersimpan ke database.');
+    }
+  };
+
+  if (viewMode === 'dashboard' || !draft) {
+    return (
+      <RppDashboard
+        lessonPlans={lessonPlans}
+        onCreateNew={() => openEditor(createNewDraft(), 'source')}
+        onEdit={(plan) => openEditor(plan, 'source')}
+        onPreview={(plan) => openEditor(plan, 'preview')}
+        onDuplicateNextMeeting={(plan) => void handleDuplicateNextMeeting(plan)}
+        onArchive={(plan) => void onArchiveRpp(plan)}
+        onSaveTemplate={(plan) => void onSaveTemplateFromRpp(plan)}
+        onDelete={(id) => void onDeleteRpp(id)}
+      />
+    );
+  }
+
+  const design = draft.rpmData?.learningDesign;
+  const selectedModelKey: RpmModelKey = design?.selectedModel || 'PBL';
+  const modelSpec = getLearningModelSpec(selectedModelKey);
+  const stageIdx = STAGES.findIndex((s) => s.key === activeStage);
+  const metaOf = (key: RpmModuleKey) => draft.rpmData?.moduleMeta?.[key];
+
+  const toggleTpSelection = (tpId: string) => {
+    mutateDraft((prev) => {
+      const exists = prev.tpIds.includes(tpId);
+      return {
+        ...prev,
+        tpIds: exists ? prev.tpIds.filter((id) => id !== tpId) : [...prev.tpIds, tpId],
+      };
+    });
+  };
+
+  const toggleDimension = (dimKey: string) => {
+    mutateDraft((prev) => {
+      const current = prev.graduateDimensions || [];
+      const exists = current.includes(dimKey);
+      return {
+        ...prev,
+        graduateDimensions: exists ? current.filter((d) => d !== dimKey) : [...current, dimKey],
+      };
+    });
+  };
+
+  const handleSelectModel = (modelKey: RpmModelKey) => {
+    mutateDraft((prev) => {
+      const nextDesign: RpmLearningDesign = {
+        ...(prev.rpmData?.learningDesign || { selectedModel: modelKey }),
+        selectedModel: modelKey,
+      };
+      const prevExp = prev.rpmData?.learningExperience;
+      const hasFilledCore = prevExp?.mengaplikasi?.steps?.some((s) => s.teacherActivity.trim().length > 10);
+      const nextExp = hasFilledCore
+        ? prevExp
+        : buildEmptyExperienceForModel(
+            modelKey,
+            prev.totalMinutes || 80,
+            selectedTps.map((t) => t.code),
+          );
+      return {
+        ...prev,
+        rpmData: {
+          ...(prev.rpmData || {}),
+          learningDesign: nextDesign,
+          learningExperience: nextExp,
+        },
+      };
+    });
+  };
+
+  const handleTimeChange = (jpCount: number, minutesPerJp: number) => {
+    mutateDraft((prev) => {
+      const safeJp = Math.max(1, Math.min(40, Math.round(jpCount) || 1));
+      const safeMin = Math.max(10, Math.min(120, Math.round(minutesPerJp) || 40));
+      const total = computeTotalMinutes(safeJp, safeMin);
+      const nextExp = prev.rpmData?.learningExperience
+        ? normalizeExperienceMinutes(prev.rpmData.learningExperience, total)
+        : undefined;
+      return {
+        ...prev,
+        jpCount: safeJp,
+        minutesPerJp: safeMin,
+        totalMinutes: total,
+        timeAllocation: `${safeJp} JP × ${safeMin} menit (${total} menit)`,
+        rpmData: {
+          ...(prev.rpmData || {}),
+          learningExperience: nextExp,
+        },
+      };
+    });
+  };
+
+  const handleSelectGradeLevel = (grade: GradeLevel) => {
+    mutateDraft((prev) => {
+      const currentMat = prev.materialIds?.[0]
+        ? materials.find((m) => m.id === prev.materialIds?.[0]) || null
+        : null;
+      const matGrade = extractGradeLevel(currentMat?.className);
+      const keepCurrentMat = Boolean(currentMat && (!matGrade || matGrade === grade));
+      return {
+        ...prev,
+        classId: undefined,
+        className: grade,
+        phase: resolvePhaseFromGradeLevel(grade),
+        ...(keepCurrentMat
+          ? {}
+          : {
+              materialIds: [],
+              materialNames: [],
+              unitName: undefined,
+              element: undefined,
+              cpId: undefined,
+              tpIds: [],
+              rpmData: {
+                ...(prev.rpmData || {}),
+                materialDescription: '',
+                learningDesign: {
+                  ...(prev.rpmData?.learningDesign || { selectedModel: 'PBL' }),
+                  cpTextSnapshot: '',
+                  atpSteps: [],
+                },
+              },
+            }),
+      };
+    });
+  };
+
+  const handleSelectMaterial = (mat: LearningMaterial) => {
+    const matElements = getElementsForMaterial(mat, tpAtpMappings, tps);
+    const singleElement = matElements.length === 1 ? matElements[0] : null;
+    const matSubject = (mat.subject || '').trim();
+    mutateDraft((prev) => ({
+      ...prev,
+      classId: undefined,
+      className: currentGradeLevel,
+      phase: resolvePhaseFromGradeLevel(currentGradeLevel),
+      subject: matSubject || prev.subject || 'Belum Diatur',
+      materialIds: [mat.id],
+      materialNames: [mat.name],
+      unitName: mat.name,
+      title: `RPP/RPM ${matSubject ? `${matSubject}: ` : ''}${mat.name} — ${prev.meetingNumber || 'Pertemuan 1'}`,
+      // Strictly clear previous element & TP selection when switching material so nothing leaks!
+      element: singleElement ? singleElement.element : undefined,
+      cpId: singleElement ? singleElement.cpId : undefined,
+      tpIds: [],
+      rpmData: {
+        ...(prev.rpmData || {}),
+        materialDescription: mat.description || '',
+        learningDesign: {
+          ...(prev.rpmData?.learningDesign || { selectedModel: 'PBL' }),
+          cpTextSnapshot: singleElement ? singleElement.cpText : '',
+          atpSteps: singleElement ? singleElement.atpSteps : [],
+        },
+      },
+    }));
+  };
+
+  const handleSelectElement = (opt: MaterialElementLink | null) => {
+    mutateDraft((prev) => {
+      if (!opt) {
+        return {
+          ...prev,
+          element: undefined,
+          cpId: undefined,
+          // Keep only TPs that actually belong to the selected material
+          tpIds: prev.tpIds.filter((id) => materialAllTps.some((tp) => tp.id === id)),
+          rpmData: {
+            ...(prev.rpmData || {}),
+            learningDesign: {
+              ...(prev.rpmData?.learningDesign || { selectedModel: 'PBL' }),
+              cpTextSnapshot: '',
+              atpSteps: [],
+            },
+          },
+        };
+      }
+      const allowedTpIds = new Set(opt.linkedTpIds);
+      return {
+        ...prev,
+        element: opt.element,
+        cpId: opt.cpId,
+        // Drop any previously checked TP that does not belong to this element
+        tpIds: prev.tpIds.filter((id) => allowedTpIds.has(id)),
+        rpmData: {
+          ...(prev.rpmData || {}),
+          learningDesign: {
+            ...(prev.rpmData?.learningDesign || { selectedModel: 'PBL' }),
+            cpTextSnapshot: opt.cpText,
+            atpSteps: opt.atpSteps,
+          },
+        },
+      };
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Top Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-sm">
+        <div className="flex items-start gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('dashboard')}
+            className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 shrink-0 cursor-pointer"
+            title="Kembali ke daftar RPP/RPM"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">{draft.title}</h2>
+            <p className="text-xs text-slate-500 mt-0.5 truncate">
+              {autoSubject || draft.subject} · Fase {draft.phase} · Kelas {currentGradeLevel} · {draft.timeAllocation}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            className={`text-[11px] font-medium px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 ${
+              saveState === 'saving'
+                ? 'bg-sky-50 text-sky-700'
+                : saveState === 'saved'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : saveState === 'error'
+                    ? 'bg-rose-50 text-rose-700'
+                    : saveState === 'waiting'
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {saveState === 'saving' ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Menyimpan...</span>
+              </>
+            ) : saveState === 'saved' ? (
+              <>
+                <Check className="w-3 h-3 text-emerald-600" />
+                <span>Tersimpan otomatis</span>
+              </>
+            ) : saveState === 'error' ? (
+              <>
+                <AlertTriangle className="w-3 h-3 text-rose-600" />
+                <span>Gagal menyimpan</span>
+              </>
+            ) : saveState === 'waiting' ? (
+              <span>Menunggu penyimpanan</span>
+            ) : (
+              <span>Belum ada perubahan</span>
+            )}
+          </span>
+
+          {saveState === 'error' && (
+            <button
+              type="button"
+              onClick={() => void persistDraft(latestDraftRef.current || draft, 'Coba simpan ulang RPP/RPM')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Coba Simpan Lagi</span>
+            </button>
+          )}
+
+          <select
+            value={draft.status}
+            onChange={(e) => mutateDraft((p) => ({ ...p, status: e.target.value as AdminDocStatus }))}
+            className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 rounded-lg bg-white text-slate-700"
+          >
+            <option value="draft">Status: Draf</option>
+            <option value="review">Status: Siap Ditinjau</option>
+            <option value="needs_update">Status: Perlu Revisi</option>
+            <option value="final">Status: Final / Disetujui</option>
+          </select>
+
+          {draft.driveSyncStatus === 'synced' && draft.driveWebViewLink ? (
+            <a
+              href={draft.driveWebViewLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 hover:bg-emerald-100"
+              title="Buka dokumen RPP di Google Drive resmi sekolah"
+            >
+              <Cloud className="w-3 h-3" />
+              <span>Drive</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          ) : draft.driveSyncStatus === 'pending_drive' ? (
+            <span
+              className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1"
+              title="Tersimpan aman; Admin dapat menyinkronkan ke 1 Drive resmi sekolah dari Panel Admin → Simpan Data"
+            >
+              <Cloud className="w-3 h-3" />
+              <span>Antre Drive</span>
+            </span>
+          ) : draft.driveSyncStatus === 'error' ? (
+            <span
+              className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center gap-1"
+              title="Unggah ke Drive belum berhasil; data tetap aman di draf lokal"
+            >
+              <Cloud className="w-3 h-3" />
+              <span>Gagal Drive</span>
+            </span>
+          ) : schoolBackupConfig?.driveConnected ? (
+            <span
+              className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 inline-flex items-center gap-1"
+              title={`Terhubung ke Drive sekolah (${schoolBackupConfig.driveAccountEmail || 'resmi'})`}
+            >
+              <Cloud className="w-3 h-3" />
+              <span>Drive Siap</span>
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => handleDownloadRppJson(latestDraftRef.current || draft)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
+            title="Unduh cadangan JSON RPP/RPM lengkap ke perangkat"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Unduh JSON</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleDuplicateNextMeeting(draft)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-50 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Duplikasi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void persistDraft(latestDraftRef.current || draft, 'Simpan manual dokumen RPP/RPM')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Simpan Dokumen</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Explicit Save Error Banner (keeps form data safe) */}
+      {saveState === 'error' && saveError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-900">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Gagal menyimpan ke database</p>
+              <p className="mt-0.5">{saveError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void persistDraft(latestDraftRef.current || draft, 'Coba simpan ulang RPP/RPM')}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Coba Simpan Lagi</span>
+          </button>
+        </div>
+      )}
+
+      {/* Recoverable Local Draft Backup Notice */}
+      {recoverableBackup && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-900">
+          <div className="flex items-start gap-2">
+            <RotateCcw className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Ditemukan cadangan lokal yang lebih baru</p>
+              <p className="mt-0.5">
+                Tersimpan di perangkat pada{' '}
+                {new Date(recoverableBackup.savedAt).toLocaleString('id-ID')}. Pulihkan jika perubahan terakhir belum sempat masuk ke database.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                clearDraft(`rpp_${draft.id}`);
+                setRecoverableBackup(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 cursor-pointer"
+            >
+              Abaikan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                editVersionRef.current += 1;
+                setDraft(recoverableBackup.payload);
+                latestDraftRef.current = recoverableBackup.payload;
+                setRecoverableBackup(null);
+                setSaveState('waiting');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+            >
+              Pulihkan Draf
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Horizontal 9-Stage Stepper */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-2 overflow-x-auto">
+        <div className="flex items-center gap-1 min-w-max">
+          {STAGES.map((st, idx) => {
+            const Icon = st.icon;
+            const active = activeStage === st.key;
+            return (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => setActiveStage(st.key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{idx + 1}. {st.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* STAGE 1: Kelas -> Materi -> Mapel Otomatis -> Elemen -> TP */}
+      {activeStage === 'source' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 shadow-sm">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Tahap 1 — Materi &amp; Tujuan Pembelajaran</h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Ikuti alur: <strong>Kelas → Materi → Mata Pelajaran (otomatis) → Elemen → TP</strong>. Sistem mengambil data asli dari EduLog Pro tanpa menggandakan atau mengubah TP asli.
+            </p>
+          </div>
+
+          {/* A. Kelas (Tingkatan Umum: VII, VIII, IX) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">A. Kelas (Tingkatan Umum)</p>
+              <span className="text-[11px] text-slate-500">Fase {draft.phase} · Disimpan sebagai {currentGradeLevel}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              {GRADE_LEVEL_OPTIONS.map((grade) => {
+                const active = currentGradeLevel === grade;
+                return (
+                  <button
+                    key={grade}
+                    type="button"
+                    onClick={() => handleSelectGradeLevel(grade)}
+                    className={`py-2.5 px-3 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Kelas {grade}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* B. Materi Pembelajaran (sumber utama seluruh data) */}
+          <div className="space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">
+                B. Materi Pembelajaran ({filteredMaterials.length} tersedia)
+              </p>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={materialSearch}
+                  onChange={(e) => setMaterialSearch(e.target.value)}
+                  placeholder="Cari materi pembelajaran..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            {filteredMaterials.length === 0 ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-2">
+                <p>
+                  {materialSearch.trim()
+                    ? `Tidak ada materi yang cocok dengan pencarian "${materialSearch.trim()}" pada Kelas ${currentGradeLevel}.`
+                    : `Belum ada materi pembelajaran di database untuk Kelas ${currentGradeLevel}.`}
+                </p>
+                {onOpenCpTpAtp && (
+                  <button
+                    type="button"
+                    onClick={onOpenCpTpAtp}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Kelola Materi di CP, TP &amp; ATP</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                {filteredMaterials.map((mat) => {
+                  const picked = selectedMaterial?.id === mat.id;
+                  const matGrade = extractGradeLevel(mat.className);
+                  return (
+                    <button
+                      key={mat.id}
+                      type="button"
+                      onClick={() => handleSelectMaterial(mat)}
+                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                        picked
+                          ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
+                          : 'bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">{mat.name}</span>
+                        <span className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                          {matGrade ? `Kelas ${matGrade}` : 'Semua Kelas'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">
+                        {mat.subject ? `Mapel: ${mat.subject}` : 'Mata pelajaran belum diatur'}
+                        {mat.description ? ` · ${mat.description}` : ''}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* C. Mata Pelajaran Otomatis (read-only dari materi terpilih) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="sm:col-span-1 space-y-1">
+              <p className="font-bold text-slate-800">C. Mata Pelajaran (Otomatis)</p>
+              <div
+                className={`px-3 py-2 rounded-lg border font-semibold ${
+                  selectedMaterial && autoSubject
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-500'
+                }`}
+              >
+                {selectedMaterial
+                  ? autoSubject || 'Belum diatur pada materi ini'
+                  : 'Otomatis setelah memilih materi'}
+              </div>
+            </div>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Semester</span>
+              <select
+                value={draft.semester}
+                onChange={(e) => mutateDraft((p) => ({ ...p, semester: e.target.value as Semester }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="Ganjil">Ganjil</option>
+                <option value="Genap">Genap</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Tahun Pelajaran</span>
+              <input
+                type="text"
+                value={draft.academicYear}
+                onChange={(e) => mutateDraft((p) => ({ ...p, academicYear: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+          </div>
+
+          {selectedMaterial && !autoSubject && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Mata pelajaran pada materi ini belum lengkap.</p>
+                <p className="mt-0.5">
+                  Lengkapi mata pelajaran untuk materi <strong>{selectedMaterial.name}</strong> di menu Kelola Materi terlebih dahulu.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* D. Elemen Pembelajaran (strictly linked to selectedMaterial.id) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">
+                D. Elemen Pembelajaran {selectedMaterial ? `(${elementOptions.length} terhubung)` : ''}
+              </p>
+              {selectedElementOption && elementOptions.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectElement(null)}
+                  className="text-[11px] font-medium text-emerald-700 hover:underline cursor-pointer"
+                >
+                  Tampilkan semua elemen terhubung
+                </button>
+              )}
+            </div>
+
+            {!selectedMaterial ? (
+              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                Pilih materi pembelajaran terlebih dahulu untuk menampilkan elemen yang terhubung.
+              </p>
+            ) : elementOptions.length === 0 ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 space-y-2">
+                <p className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Materi <strong>{selectedMaterial.name}</strong> belum memiliki pemetaan elemen pada tabel CP, TP &amp; ATP. Sistem tidak menampilkan elemen lain atau membuat relasi otomatis.
+                  </span>
+                </p>
+                {onOpenCpTpAtp && (
+                  <button
+                    type="button"
+                    onClick={onOpenCpTpAtp}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Buka CP, TP &amp; ATP</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {elementOptions.map((opt) => {
+                  const isSelected = selectedElementOption?.key === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => handleSelectElement(isSelected ? null : opt)}
+                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
+                          : 'bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">{opt.element}</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                          {opt.linkedTpIds.length} TP · {opt.atpSteps.length} ATP
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 line-clamp-2 mt-1">{opt.cpText || opt.sourceLabel}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* E. Tujuan Pembelajaran (TP) — strictly linked to selectedMaterial & selectedElement */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-800">
+                E. Tujuan Pembelajaran (TP) — {draft.tpIds.length} terpilih
+              </p>
+              <span className="text-[11px] text-slate-500">Hanya TP asli terhubung ke materi · tidak dimodifikasi</span>
+            </div>
+
+            {!selectedMaterial ? (
+              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                Pilih materi pembelajaran terlebih dahulu untuk memuat Tujuan Pembelajaran yang sesuai.
+              </p>
+            ) : materialAllTps.length === 0 ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 space-y-2.5">
+                <p className="flex items-start gap-2 font-medium">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Belum ada Tujuan Pembelajaran yang terhubung dengan materi ini. Silakan periksa pengelolaan TP terlebih dahulu.
+                  </span>
+                </p>
+                {onNavigateToTp && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToTp}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Buka Kelola TP</span>
+                  </button>
+                )}
+              </div>
+            ) : filteredStageTps.length === 0 ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-2">
+                <p>
+                  Belum ada TP pada materi <strong>{selectedMaterial.name}</strong> yang masuk ke elemen{' '}
+                  <strong>{selectedElementOption?.element}</strong>.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleSelectElement(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>Tampilkan {materialAllTps.length} TP pada materi ini</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {filteredStageTps.map((tp) => {
+                  const checked = draft.tpIds.includes(tp.id);
+                  const relatedElements = getElementNamesForTp(tp.id, elementOptions);
+                  return (
+                    <label
+                      key={tp.id}
+                      className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition-colors ${
+                        checked ? 'bg-emerald-50/70 border-emerald-400' : 'bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleTpSelection(tp.id)}
+                        className="mt-0.5 accent-emerald-600 shrink-0"
+                      />
+                      <div className="space-y-1 min-w-0">
+                        <div>
+                          <span className="font-bold text-slate-900">{tp.code}</span>
+                          <span className="text-slate-700 ml-1.5">{tp.description}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                            Materi: {selectedMaterial.name}
+                          </span>
+                          {relatedElements.length > 0 ? (
+                            relatedElements.map((elName) => (
+                              <span
+                                key={elName}
+                                className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-medium"
+                              >
+                                Elemen: {elName}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                              Belum dipetakan ke elemen
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 2: Identitas & Dimensi Profil Lulusan */}
+      {activeStage === 'identity' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 shadow-sm">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Tahap 2 — Identitas &amp; Informasi Umum</h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Identitas sekolah &amp; guru diambil otomatis dari profil EduLog Pro. Hitungan total menit dihitung otomatis.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            <label className="space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-700">Judul RPP/RPM</span>
+              <input
+                type="text"
+                value={draft.title}
+                onChange={(e) => mutateDraft((p) => ({ ...p, title: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Nomor / Label Pertemuan</span>
+              <input
+                type="text"
+                value={draft.meetingNumber || ''}
+                onChange={(e) => mutateDraft((p) => ({ ...p, meetingNumber: e.target.value }))}
+                placeholder="mis. Pertemuan 1"
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Satuan Pendidikan</span>
+              <input
+                type="text"
+                value={draft.rpmData?.schoolName || user.schoolName}
+                onChange={(e) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), schoolName: e.target.value } }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Nama Guru</span>
+              <input
+                type="text"
+                value={draft.rpmData?.teacherName || user.fullName}
+                onChange={(e) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), teacherName: e.target.value } }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">NIP (Opsional)</span>
+              <input
+                type="text"
+                value={draft.rpmData?.teacherNip || user.nip || ''}
+                onChange={(e) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), teacherNip: e.target.value } }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Jumlah JP</span>
+              <input
+                type="number"
+                min={1}
+                max={40}
+                value={draft.jpCount || 2}
+                onChange={(e) => handleTimeChange(Number(e.target.value), draft.minutesPerJp || defaultMinutesPerJp)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Menit per JP</span>
+              <input
+                type="number"
+                min={10}
+                max={120}
+                value={draft.minutesPerJp || defaultMinutesPerJp}
+                onChange={(e) => handleTimeChange(draft.jpCount || 2, Number(e.target.value))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="font-semibold text-slate-700">Total Menit (Otomatis)</span>
+              <input
+                type="text"
+                readOnly
+                value={`${draft.totalMinutes || computeTotalMinutes(draft.jpCount || 2, draft.minutesPerJp || defaultMinutesPerJp)} menit`}
+                className="w-full px-3 py-2 border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold rounded-lg"
+              />
+            </label>
+          </div>
+
+          {effectiveWeeksRef && (
+            <p className="text-[11px] bg-sky-50 border border-sky-200 text-sky-800 rounded-lg px-3 py-2">
+              Referensi Minggu Efektif: <strong>{effectiveWeeksRef}</strong>
+            </p>
+          )}
+
+          {/* 8 Dimensi Profil Lulusan */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900">Dimensi Profil Lulusan (Pilih sesuai kebutuhan)</p>
+                <p className="text-[11px] text-slate-500">Sistem tidak memilih semua dimensi otomatis. Keputusan akhir ada pada guru.</p>
+              </div>
+              {design?.recommendedDimensions && design.recommendedDimensions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    mutateDraft((p) => ({
+                      ...p,
+                      graduateDimensions: design.recommendedDimensions || [],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Terapkan Rekomendasi AI ({design.recommendedDimensions.length})</span>
+                </button>
+              )}
+            </div>
+
+            {design?.dimensionRecommendationReason && (
+              <p className="text-[11px] text-emerald-800 bg-emerald-50/60 border border-emerald-200 rounded-lg px-3 py-2">
+                Rekomendasi AI: {design.recommendedDimensions?.join(', ')} — {design.dimensionRecommendationReason}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {GRADUATE_DIMENSIONS.map((dim) => {
+                const active = (draft.graduateDimensions || []).includes(dim.key);
+                const recommended = design?.recommendedDimensions?.includes(dim.key);
+                return (
+                  <button
+                    key={dim.key}
+                    type="button"
+                    onClick={() => toggleDimension(dim.key)}
+                    className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-semibold">{dim.label}</span>
+                      {recommended && !active && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold">
+                          Saran AI
+                        </span>
+                      )}
+                      {active && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{dim.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 3: Desain Pembelajaran */}
+      {activeStage === 'design' && (
+        <RppSectionShell
+          title="Desain Pembelajaran & Praktik Pedagogis"
+          subtitle="TP readonly · ATP terhubung · Model pembelajaran beserta sintaks wajib · Kemitraan, Lingkungan, & Digital opsional"
+          hasContent={Boolean(design?.essentialQuestions)}
+          isGenerating={generatingKey === 'design'}
+          generatingElapsedSec={elapsedSec}
+          isEditing={Boolean(isEditingMap.design)}
+          onToggleEdit={() => setIsEditingMap((m) => ({ ...m, design: !m.design }))}
+          onGenerate={() => void handleGenerateModule('design')}
+          onSaveSection={() => void handleSaveSingleModule('design', 'Desain Pembelajaran')}
+          onResetSection={() => void handleResetSingleModule('design', 'Desain Pembelajaran')}
+          history={metaOf('design')?.history}
+          onRestoreVersion={(entry) => void handleRestoreVersion('design', entry)}
+          lastEngine={metaOf('design')?.engine}
+          lastUpdatedAt={metaOf('design')?.updatedAt}
+        >
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {LEARNING_MODELS.map((m) => {
+                const picked = selectedModelKey === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => handleSelectModel(m.key)}
+                    className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                      picked
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <p className="font-bold text-xs">{m.shortLabel}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{m.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedModelKey === 'Lainnya' && (
+              <input
+                type="text"
+                placeholder="Nama model pembelajaran kustom..."
+                value={design?.customModelName || ''}
+                onChange={(e) =>
+                  mutateDraft((p) => ({
+                    ...p,
+                    rpmData: {
+                      ...(p.rpmData || {}),
+                      learningDesign: {
+                        ...(p.rpmData?.learningDesign || { selectedModel: 'Lainnya' }),
+                        customModelName: e.target.value,
+                      },
+                    },
+                  }))
+                }
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+              />
+            )}
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <p className="font-semibold text-slate-800 mb-1.5">Sintaks Resmi {modelSpec.label}:</p>
+              <ol className="list-decimal ml-4 space-y-0.5 text-slate-700">
+                {modelSpec.syntax.map((s, i) => <li key={i}>{s}</li>)}
+              </ol>
+            </div>
+
+            {design?.modelFitStatus === 'perlu_penyesuaian' && design.modelWarning && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Catatan Kesesuaian Model</p>
+                  <p className="mt-0.5">{design.modelWarning}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { key: 'initialKnowledge', label: 'Pengetahuan Awal / Kesiapan Siswa' },
+                { key: 'essentialQuestions', label: 'Pertanyaan Pemantik' },
+                { key: 'pedagogicalStrategy', label: 'Strategi Pedagogis' },
+                { key: 'methodDetail', label: 'Metode Pembelajaran' },
+                { key: 'partnership', label: 'Kemitraan Pembelajaran' },
+                { key: 'learningEnvironment', label: 'Lingkungan Pembelajaran' },
+                { key: 'digitalUtilization', label: 'Pemanfaatan Digital (Opsional)' },
+                { key: 'mediaResources', label: 'Media & Sumber Belajar' },
+              ].map((field) => {
+                const value = String((design as Record<string, unknown> | undefined)?.[field.key] ?? '');
+                return (
+                  <div key={field.key} className="space-y-1">
+                    <p className="font-semibold text-slate-700">{field.label}</p>
+                    {isEditingMap.design ? (
+                      <textarea
+                        rows={3}
+                        value={value}
+                        onChange={(e) =>
+                          mutateDraft((p) => ({
+                            ...p,
+                            rpmData: {
+                              ...(p.rpmData || {}),
+                              learningDesign: {
+                                ...(p.rpmData?.learningDesign || { selectedModel: selectedModelKey }),
+                                [field.key]: e.target.value,
+                              },
+                            },
+                          }))
+                        }
+                        className="w-full p-2 border border-slate-200 rounded-lg"
+                      />
+                    ) : (
+                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 whitespace-pre-line min-h-[54px]">
+                        {value || <span className="italic text-slate-400">Belum diisi.</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1">
+              <p className="font-semibold text-slate-700">Diferensiasi (Konten, Proses, Produk)</p>
+              {isEditingMap.design ? (
+                <textarea
+                  rows={3}
+                  value={design?.differentiation || ''}
+                  onChange={(e) =>
+                    mutateDraft((p) => ({
+                      ...p,
+                      rpmData: {
+                        ...(p.rpmData || {}),
+                        learningDesign: {
+                          ...(p.rpmData?.learningDesign || { selectedModel: selectedModelKey }),
+                          differentiation: e.target.value,
+                        },
+                      },
+                    }))
+                  }
+                  className="w-full p-2 border border-slate-200 rounded-lg"
+                />
+              ) : (
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 whitespace-pre-line">
+                  {design?.differentiation || <span className="italic text-slate-400">Belum diisi.</span>}
+                </div>
+              )}
+            </div>
+          </div>
+        </RppSectionShell>
+      )}
+
+      {/* STAGE 4 */}
+      {activeStage === 'experience' && (
+        <ExperienceStagePanel
+          experience={draft.rpmData?.learningExperience}
+          totalMinutes={draft.totalMinutes || computeTotalMinutes(draft.jpCount || 2, draft.minutesPerJp || defaultMinutesPerJp)}
+          selectedModelLabel={selectedModelKey === 'Lainnya' ? design?.customModelName || 'Model Kustom' : modelSpec.label}
+          onChange={(next) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), learningExperience: next } }))}
+          stage={{
+            isGenerating: generatingKey === 'experience',
+            elapsedSec,
+            isEditing: Boolean(isEditingMap.experience),
+            onToggleEdit: () => setIsEditingMap((m) => ({ ...m, experience: !m.experience })),
+            onGenerate: () => void handleGenerateModule('experience'),
+            onSaveSection: () => void handleSaveSingleModule('experience', 'Pengalaman Belajar'),
+            onResetSection: () => void handleResetSingleModule('experience', 'Pengalaman Belajar'),
+            history: metaOf('experience')?.history,
+            onRestoreVersion: (entry) => void handleRestoreVersion('experience', entry),
+            lastEngine: metaOf('experience')?.engine,
+            lastUpdatedAt: metaOf('experience')?.updatedAt,
+          }}
+        />
+      )}
+
+      {/* STAGE 5 */}
+      {activeStage === 'assessment' && (
+        <AssessmentStagePanel
+          assessment={draft.rpmData?.assessmentModule}
+          onChange={(next) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), assessmentModule: next } }))}
+          stage={{
+            isGenerating: generatingKey === 'assessment',
+            elapsedSec,
+            isEditing: Boolean(isEditingMap.assessment),
+            onToggleEdit: () => setIsEditingMap((m) => ({ ...m, assessment: !m.assessment })),
+            onGenerate: () => void handleGenerateModule('assessment'),
+            onSaveSection: () => void handleSaveSingleModule('assessment', 'Asesmen Pembelajaran'),
+            onResetSection: () => void handleResetSingleModule('assessment', 'Asesmen Pembelajaran'),
+            history: metaOf('assessment')?.history,
+            onRestoreVersion: (entry) => void handleRestoreVersion('assessment', entry),
+            lastEngine: metaOf('assessment')?.engine,
+            lastUpdatedAt: metaOf('assessment')?.updatedAt,
+          }}
+        />
+      )}
+
+      {/* STAGE 6 */}
+      {activeStage === 'lkpd' && (
+        <LkpdStagePanel
+          lkpd={draft.rpmData?.lkpd}
+          onChange={(next) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), lkpd: next } }))}
+          stage={{
+            isGenerating: generatingKey === 'lkpd',
+            elapsedSec,
+            isEditing: Boolean(isEditingMap.lkpd),
+            onToggleEdit: () => setIsEditingMap((m) => ({ ...m, lkpd: !m.lkpd })),
+            onGenerate: () => void handleGenerateModule('lkpd'),
+            onSaveSection: () => void handleSaveSingleModule('lkpd', 'LKPD'),
+            onResetSection: () => void handleResetSingleModule('lkpd', 'LKPD'),
+            history: metaOf('lkpd')?.history,
+            onRestoreVersion: (entry) => void handleRestoreVersion('lkpd', entry),
+            lastEngine: metaOf('lkpd')?.engine,
+            lastUpdatedAt: metaOf('lkpd')?.updatedAt,
+          }}
+        />
+      )}
+
+      {/* STAGE 7 */}
+      {activeStage === 'rubric' && (
+        <RubricStagePanel
+          rubric={draft.rpmData?.rubric}
+          onChange={(next) => mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), rubric: next } }))}
+          stage={{
+            isGenerating: generatingKey === 'rubric',
+            elapsedSec,
+            isEditing: Boolean(isEditingMap.rubric),
+            onToggleEdit: () => setIsEditingMap((m) => ({ ...m, rubric: !m.rubric })),
+            onGenerate: () => void handleGenerateModule('rubric'),
+            onSaveSection: () => void handleSaveSingleModule('rubric', 'Rubrik Penilaian'),
+            onResetSection: () => void handleResetSingleModule('rubric', 'Rubrik Penilaian'),
+            history: metaOf('rubric')?.history,
+            onRestoreVersion: (entry) => void handleRestoreVersion('rubric', entry),
+            lastEngine: metaOf('rubric')?.engine,
+            lastUpdatedAt: metaOf('rubric')?.updatedAt,
+          }}
+        />
+      )}
+
+      {/* STAGE 8 */}
+      {activeStage === 'alignment' && (
+        <AlignmentStagePanel
+          report={draft.rpmData?.alignmentReport}
+          stage={{
+            isGenerating: generatingKey === 'alignment',
+            elapsedSec,
+            onGenerate: () => void handleGenerateModule('alignment'),
+            onSaveSection: () => void handleSaveSingleModule('alignment', 'Validasi Keselarasan'),
+            onResetSection: () => void handleResetSingleModule('alignment', 'Validasi Keselarasan'),
+            history: metaOf('alignment')?.history,
+            onRestoreVersion: (entry) => void handleRestoreVersion('alignment', entry),
+            lastEngine: metaOf('alignment')?.engine,
+            lastUpdatedAt: metaOf('alignment')?.updatedAt,
+          }}
+        />
+      )}
+
+      {/* STAGE 9 */}
+      {activeStage === 'preview' && (
+        <RppPrintPreview
+          plan={draft}
+          user={user}
+          selectedTps={selectedTps}
+          printPackage={(draft.rpmData?.printPackage || 'full_package') as PrintPackageOption}
+          onChangePackage={(pkg) =>
+            mutateDraft((p) => ({ ...p, rpmData: { ...(p.rpmData || {}), printPackage: pkg } }))
+          }
+        />
+      )}
+
+      {/* Footer Prev/Next Stage Navigation */}
+      <div className="flex items-center justify-between pt-2">
+        <button
+          type="button"
+          disabled={stageIdx <= 0}
+          onClick={() => setActiveStage(STAGES[Math.max(0, stageIdx - 1)].key)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs sm:text-sm font-medium hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Tahap Sebelumnya</span>
+        </button>
+        <button
+          type="button"
+          disabled={stageIdx >= STAGES.length - 1}
+          onClick={() => setActiveStage(STAGES[Math.min(STAGES.length - 1, stageIdx + 1)].key)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-medium hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+        >
+          <span>Tahap Berikutnya</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,754 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Teacher or administrator account profile with school letterhead settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "schoolId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "educationLevel": { "type": "string", "enum": ["SD", "SMP", "SMA", "SMK"] },
+        "subject": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "guru", "bk"] },
+        "status": { "type": "string", "enum": ["active", "pending", "suspended"] },
+        "assignedClassNames": { "type": "array", "description": "Bounded list of class names assigned to a Guru BK for focused handling (max 50)." },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "letterhead": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "schoolName", "educationLevel", "role", "status", "createdAt", "updatedAt"]
+    },
+    "GlobalSettings": {
+      "title": "GlobalSettings",
+      "description": "System-wide configuration controlled by admin.",
+      "type": "object",
+      "properties": {
+        "registrationMode": { "type": "string", "enum": ["auto", "approval"] },
+        "defaultFormativeWeight": { "type": "number" },
+        "defaultSummativeWeight": { "type": "number" },
+        "defaultKktp": { "type": "number" },
+        "announcement": { "type": "string", "maxLength": 1000 },
+        "defaultAgencyName": { "type": "string", "maxLength": 200 },
+        "defaultSchoolName": { "type": "string", "maxLength": 200 },
+        "defaultAddress": { "type": "string", "maxLength": 300 },
+        "developerName": { "type": "string", "maxLength": 120 },
+        "developerRole": { "type": "string", "maxLength": 120 },
+        "developerSchool": { "type": "string", "maxLength": 160 },
+        "developerEmail": { "type": "string", "maxLength": 254 },
+        "developerPhone": { "type": "string", "maxLength": 40 },
+        "developerWebsite": { "type": "string", "maxLength": 300 },
+        "developerBio": { "type": "string", "maxLength": 600 },
+        "developerPhotoUrl": { "type": "string", "maxLength": 120000, "description": "Either an http(s) URL (max 500) or a compressed data:image/(jpeg|png|webp);base64 photo string (max 120000)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registrationMode", "defaultFormativeWeight", "defaultSummativeWeight", "defaultKktp", "updatedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "Class entity owned by a single teacher, optionally linked to a master class.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterClassId": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "educationLevel": { "type": "string", "enum": ["SD", "SMP", "SMA", "SMK"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "kktp": { "type": "number" },
+        "weights": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "academicYear", "semester", "educationLevel", "subject", "kktp", "weights", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student record scoped to owner and class, optionally linked to a master student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterStudentId": { "type": "string", "maxLength": 160 },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "classId", "nis", "name", "gender", "active", "createdAt", "updatedAt"]
+    },
+    "MasterClass": {
+      "title": "MasterClass",
+      "description": "Admin-managed school-wide master class template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "educationLevel": { "type": "string", "enum": ["SD", "SMP", "SMA", "SMK"] },
+        "homeroomTeacher": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "academicYear", "semester", "educationLevel", "createdAt", "updatedAt"]
+    },
+    "MasterStudent": {
+      "title": "MasterStudent",
+      "description": "Admin-managed school-wide master student record linked to a master class.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "masterClassId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "masterClassId", "nis", "name", "gender", "active", "createdAt", "updatedAt"]
+    },
+    "BkCase": {
+      "title": "BkCase",
+      "description": "Guidance counseling (BK) follow-up note and intervention record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentNis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "counselorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "counselorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "enum": ["Kehadiran", "Kedisiplinan", "Akademik", "Sosial/Pribadi"] },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "followUpAction": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Baru", "Dalam Pembinaan", "Selesai"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "studentNis", "classId", "className", "counselorUid", "counselorName", "date", "category", "notes", "followUpAction", "status", "createdAt", "updatedAt"]
+    },
+    "LearningObjective": {
+      "title": "LearningObjective",
+      "description": "Tujuan Pembelajaran (TP) per class.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "weight": { "type": "number" },
+        "formativeColumns": { "type": "array" },
+        "summativeColumns": { "type": "array" },
+        "cpId": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "academicYear": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "material": { "type": "string", "maxLength": 300 },
+        "materialIds": { "type": "array", "description": "Bounded list of LearningMaterial IDs linked to this TP (max 20)." },
+        "indicators": { "type": "string", "maxLength": 1000 },
+        "timeAllocation": { "type": "number" },
+        "sequence": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "classId", "code", "description", "weight", "formativeColumns", "summativeColumns", "createdAt", "updatedAt"]
+    },
+    "AttendanceSheet": {
+      "title": "AttendanceSheet",
+      "description": "Daily attendance sheet for a class and date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "records": { "type": "object" },
+        "notes": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "classId", "date", "records", "notes", "createdAt", "updatedAt"]
+    },
+    "StudentGrade": {
+      "title": "StudentGrade",
+      "description": "All formative, summative, STS, and SAS grades for a student in a class.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tpScores": { "type": "object" },
+        "sts": { "type": "number" },
+        "sas": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "classId", "studentId", "tpScores", "updatedAt"]
+    },
+    "TeachingJournal": {
+      "title": "TeachingJournal",
+      "description": "Daily teaching journal and teacher reflection entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "period": { "type": "string", "maxLength": 40 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tpIds": { "type": "array" },
+        "method": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "obstacles": { "type": "string", "maxLength": 1000 },
+        "reflectionGood": { "type": "string", "maxLength": 1000 },
+        "reflectionChallenge": { "type": "string", "maxLength": 1000 },
+        "reflectionFeedback": { "type": "string", "maxLength": 1000 },
+        "followUp": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Terlaksana", "Sebagian", "Tertunda"] },
+        "resourceLink": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "classId", "date", "topic", "tpIds", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "target": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "action", "createdAt"]
+    },
+    "PublicHeroConfig": {
+      "title": "PublicHeroConfig",
+      "description": "Public school hero slideshow photos and optional captions shown on the landing page.",
+      "type": "object",
+      "properties": {
+        "slides": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+              "imageDataUrl": { "type": "string", "maxLength": 110000 },
+              "caption": { "type": "string", "maxLength": 120 }
+            },
+            "required": ["id", "imageDataUrl"]
+          }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slides", "updatedAt"]
+    },
+    "PublicDeveloperProfile": {
+      "title": "PublicDeveloperProfile",
+      "description": "Public developer profile card metadata displayed on the landing page across refreshes and devices.",
+      "type": "object",
+      "properties": {
+        "defaultSchoolName": { "type": "string", "maxLength": 200 },
+        "developerName": { "type": "string", "maxLength": 120 },
+        "developerRole": { "type": "string", "maxLength": 120 },
+        "developerSchool": { "type": "string", "maxLength": 160 },
+        "developerEmail": { "type": "string", "maxLength": 254 },
+        "developerPhone": { "type": "string", "maxLength": 40 },
+        "developerWebsite": { "type": "string", "maxLength": 300 },
+        "developerBio": { "type": "string", "maxLength": 600 },
+        "developerPhotoUrl": { "type": "string", "maxLength": 120000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "SchoolCalendar": {
+      "title": "SchoolCalendar",
+      "description": "Shared official academic calendar managed by school admin and readable by active teachers in the same school.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "schoolDays": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "version": { "type": "number" },
+        "changeSummary": { "type": "string", "maxLength": 500 },
+        "events": { "type": "array" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvalStatus": { "type": "string", "enum": ["not_uploaded", "processing", "analyzed", "needs_verification", "awaiting_approval", "approved", "rejected", "superseded"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "analysisId": { "type": "string", "maxLength": 160 },
+        "sourceFileName": { "type": "string", "maxLength": 200 },
+        "calcConfig": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "academicYear", "semester", "startDate", "endDate", "schoolDays", "status", "version", "events", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "CalendarAnalysisRecord": {
+      "title": "CalendarAnalysisRecord",
+      "description": "Uploaded official Calendar Pendidikan document metadata, AI extraction results, verification flags, calculation config, and admin approval audit trail. File bytes are stored in Firebase Storage or IndexedDB, never in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileSize": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileExt": { "type": "string", "maxLength": 16 },
+        "storageMode": { "type": "string", "enum": ["firebase_storage", "indexeddb"] },
+        "storagePath": { "type": "string", "maxLength": 320 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "localFileId": { "type": "string", "maxLength": 160 },
+        "pageCount": { "type": "number" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "uploadedAt": { "type": "string", "format": "date-time" },
+        "issuerName": { "type": "string", "maxLength": 160 },
+        "region": { "type": "string", "maxLength": 120 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semesterScope": { "type": "string", "enum": ["Ganjil", "Genap", "Tahunan"] },
+        "schoolYearStart": { "type": "string", "maxLength": 10 },
+        "schoolYearEnd": { "type": "string", "maxLength": 10 },
+        "semesterSpans": { "type": "array" },
+        "extractedEvents": { "type": "array" },
+        "conflicts": { "type": "array" },
+        "warnings": { "type": "array" },
+        "rawAiSummary": { "type": "string", "maxLength": 1200 },
+        "calcConfig": { "type": "object" },
+        "analysisStatus": { "type": "string", "enum": ["not_uploaded", "processing", "analyzed", "needs_verification", "awaiting_approval", "approved", "rejected", "superseded"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "rejectionNote": { "type": "string", "maxLength": 1000 },
+        "revisionNote": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "number" },
+        "previousCalendarId": { "type": "string", "maxLength": 160 },
+        "linkedCalendarId": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "schoolId", "schoolName", "fileName", "fileSize", "mimeType", "fileExt", "storageMode", "uploadedByUid", "uploadedByName", "uploadedAt", "academicYear", "semesterScope", "semesterSpans", "extractedEvents", "conflicts", "warnings", "calcConfig", "analysisStatus", "version", "createdAt", "updatedAt"]
+    },
+    "TeacherCalendarEvent": {
+      "title": "TeacherCalendarEvent",
+      "description": "Personal teacher calendar agenda that never modifies the official school calendar.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["libur", "kegiatan_sekolah", "asesmen", "ujian", "kegiatan_khusus", "pribadi"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "description": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "academicYear", "semester", "title", "category", "startDate", "endDate", "createdAt", "updatedAt"]
+    },
+    "EffectiveWeekPlan": {
+      "title": "EffectiveWeekPlan",
+      "description": "Teacher effective week calculation referencing official school calendar version.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calendarId": { "type": "string", "maxLength": 160 },
+        "calendarVersion": { "type": "number" },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "jpPerWeek": { "type": "number" },
+        "meetingsPerWeek": { "type": "number" },
+        "schoolDays": { "type": "array" },
+        "monthOverrides": { "type": "array" },
+        "status": { "type": "string", "enum": ["not_created", "draft", "review", "final", "needs_update"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "calendarVersion", "academicYear", "semester", "subject", "jpPerWeek", "meetingsPerWeek", "schoolDays", "monthOverrides", "status", "createdAt", "updatedAt"]
+    },
+    "CurriculumPlan": {
+      "title": "CurriculumPlan",
+      "description": "CP or ATP curriculum plan referencing existing LearningObjective TP IDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planType": { "type": "string", "enum": ["cp", "atp"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "classId": { "type": "string", "maxLength": 160 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "element": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "sourceReference": { "type": "string", "maxLength": 400 },
+        "title": { "type": "string", "maxLength": 200 },
+        "cpId": { "type": "string", "maxLength": 160 },
+        "tpIds": { "type": "array" },
+        "tpAllocations": { "type": "object" },
+        "calendarVersion": { "type": "number" },
+        "status": { "type": "string", "enum": ["not_created", "draft", "review", "final", "needs_update"] },
+        "version": { "type": "number" },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "planType", "subject", "phase", "academicYear", "semester", "status", "version", "createdAt", "updatedAt"]
+    },
+    "TpAtpMapping": {
+      "title": "TpAtpMapping",
+      "description": "AI-assisted CP element mapping and ATP sequence linked to existing LearningObjective TP IDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "classId": { "type": "string", "maxLength": 160 },
+        "className": { "type": "string", "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "curriculumName": { "type": "string", "maxLength": 100 },
+        "materialId": { "type": "string", "maxLength": 160 },
+        "materialName": { "type": "string", "maxLength": 200 },
+        "materialDescription": { "type": "string", "maxLength": 2000 },
+        "cpId": { "type": "string", "maxLength": 160 },
+        "cpText": { "type": "string", "maxLength": 8000 },
+        "cpSourceReference": { "type": "string", "maxLength": 400 },
+        "elements": { "type": "array" },
+        "tpMappings": { "type": "array" },
+        "mappingDiagnostics": { "type": "array" },
+        "atpItems": { "type": "array" },
+        "atpSettings": { "type": "object" },
+        "atpValidation": { "type": "object" },
+        "matrixRows": { "type": "array", "description": "Row-by-row 5-column CP–TP–ATP matrix rows (max 40)." },
+        "linkedAtpId": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["draft", "analyzed", "verified", "atp_ready", "approved"] },
+        "version": { "type": "number" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "subject", "phase", "academicYear", "semester", "curriculumName", "cpText", "elements", "tpMappings", "mappingDiagnostics", "atpItems", "atpSettings", "status", "version", "history", "createdAt", "updatedAt"]
+    },
+    "LearningMaterial": {
+      "title": "LearningMaterial",
+      "description": "Reusable learning material unit linked to one or more existing LearningObjective TP IDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "classId": { "type": "string", "maxLength": 160 },
+        "className": { "type": "string", "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "name", "subject", "phase", "academicYear", "createdAt", "updatedAt"]
+    },
+    "LessonPlan": {
+      "title": "LessonPlan",
+      "description": "Modular RPP / RPM (Pembelajaran Mendalam) with structured modules and backward-compatible text sections.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "classId": { "type": "string", "maxLength": 160 },
+        "className": { "type": "string", "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "planScope": { "type": "string", "enum": ["meeting", "unit", "semester"] },
+        "meetingNumber": { "type": "string", "maxLength": 60 },
+        "unitName": { "type": "string", "maxLength": 120 },
+        "element": { "type": "string", "maxLength": 200 },
+        "materialIds": { "type": "array", "description": "Linked LearningMaterial IDs (max 20)." },
+        "materialNames": { "type": "array", "description": "Snapshot material names (max 20)." },
+        "jpCount": { "type": "number" },
+        "minutesPerJp": { "type": "number" },
+        "totalMinutes": { "type": "number" },
+        "graduateDimensions": { "type": "array", "description": "Selected Dimensi Profil Lulusan (max 12)." },
+        "timeAllocation": { "type": "string", "maxLength": 80 },
+        "meetingCount": { "type": "number" },
+        "cpId": { "type": "string", "maxLength": 160 },
+        "atpId": { "type": "string", "maxLength": 160 },
+        "tpIds": { "type": "array" },
+        "initialKnowledge": { "type": "string", "maxLength": 2000 },
+        "p5Profile": { "type": "string", "maxLength": 1000 },
+        "learningModel": { "type": "string", "maxLength": 300 },
+        "method": { "type": "string", "maxLength": 500 },
+        "media": { "type": "string", "maxLength": 1000 },
+        "sources": { "type": "string", "maxLength": 1000 },
+        "essentialQuestions": { "type": "string", "maxLength": 1500 },
+        "openingActivity": { "type": "string", "maxLength": 3000 },
+        "coreActivity": { "type": "string", "maxLength": 6000 },
+        "closingActivity": { "type": "string", "maxLength": 3000 },
+        "differentiation": { "type": "string", "maxLength": 3000 },
+        "assessment": { "type": "string", "maxLength": 4000 },
+        "reflection": { "type": "string", "maxLength": 2500 },
+        "remedialEnrichment": { "type": "string", "maxLength": 2500 },
+        "attachments": { "type": "string", "maxLength": 1500 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "rpmData": { "type": "object", "description": "Native Firestore map storing modular RPM sections (design, experience, assessment, LKPD, rubric, alignment, history)." },
+        "status": { "type": "string", "enum": ["not_created", "draft", "review", "final", "needs_update"] },
+        "calendarVersion": { "type": "number" },
+        "version": { "type": "number" },
+        "isArchived": { "type": "boolean" },
+        "driveFileId": { "type": "string", "maxLength": 160 },
+        "driveFolderId": { "type": "string", "maxLength": 160 },
+        "driveWebViewLink": { "type": "string", "maxLength": 500 },
+        "driveSyncedAt": { "type": "string", "format": "date-time" },
+        "driveSyncStatus": { "type": "string", "enum": ["synced", "pending_drive", "error"] },
+        "driveChecksumSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "storageMode": { "type": "string", "enum": ["google_drive", "hybrid", "firebase"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "title", "subject", "phase", "academicYear", "semester", "planScope", "timeAllocation", "meetingCount", "tpIds", "status", "version", "createdAt", "updatedAt"]
+    },
+    "TeachingSchedule": {
+      "title": "TeachingSchedule",
+      "description": "Official school teaching schedule (Admin) or personal teacher schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isOfficial": { "type": "boolean" },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "breakTimes": { "type": "string", "maxLength": 200 },
+        "slots": { "type": "array" },
+        "status": { "type": "string", "enum": ["not_created", "draft", "review", "final", "needs_update"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "isOfficial", "academicYear", "semester", "title", "slots", "status", "createdAt", "updatedAt"]
+    },
+    "DocumentTemplate": {
+      "title": "DocumentTemplate",
+      "description": "Reusable administration document template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isOfficial": { "type": "boolean" },
+        "docType": { "type": "string", "enum": ["cp", "atp", "rpp", "jadwal"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "contentJson": { "type": "string", "maxLength": 40000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "schoolId", "isOfficial", "docType", "name", "contentJson", "createdAt", "updatedAt"]
+    },
+    "AdminArchiveItem": {
+      "title": "AdminArchiveItem",
+      "description": "Archived teacher administration document snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docType": { "type": "string", "enum": ["kalender", "minggu_efektif", "cp", "atp", "rpp", "jadwal"] },
+        "docId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "subject": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["not_created", "draft", "review", "final", "needs_update"] },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "snapshotJson": { "type": "string", "maxLength": 40000 }
+      },
+      "required": ["id", "ownerId", "schoolId", "docType", "docId", "title", "academicYear", "semester", "status", "archivedAt", "snapshotJson"]
+    },
+    "DocumentRevision": {
+      "title": "DocumentRevision",
+      "description": "Revision log entry for administration documents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schoolId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docType": { "type": "string", "enum": ["kalender", "minggu_efektif", "cp", "atp", "rpp", "jadwal"] },
+        "docId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": { "type": "number" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "changedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "snapshotJson": { "type": "string", "maxLength": 40000 }
+      },
+      "required": ["id", "ownerId", "schoolId", "docType", "docId", "version", "summary", "changedByUid", "changedByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Teacher and admin user profiles (strict PII isolation)."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/GlobalSettings" },
+      "description": "Global application settings (registration mode, default kop surat, weights, announcement)."
+    },
+    "/publicConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PublicHeroConfig" },
+      "description": "Public landing page branding configuration: docId='hero' (school slideshow) and docId='developer' (developer profile card)."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/SchoolClass" },
+      "description": "Teacher-owned classes."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Students assigned to a class, owned by teacher."
+    },
+    "/learningMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/LearningMaterial" },
+      "description": "Teacher-owned learning materials linked many-to-many with existing LearningObjective TP IDs."
+    },
+    "/learningObjectives/{tpId}": {
+      "schema": { "$ref": "#/entities/LearningObjective" },
+      "description": "Tujuan Pembelajaran (TP) scoped to class and teacher, shared across Nilai, Jurnal, Rapot, ATP & RPP."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceSheet" },
+      "description": "Daily attendance records per class and date."
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/StudentGrade" },
+      "description": "Formative, summative, STS, and SAS grades per student in a class."
+    },
+    "/journals/{journalId}": {
+      "schema": { "$ref": "#/entities/TeachingJournal" },
+      "description": "Daily teaching journals and teacher reflections."
+    },
+    "/masterClasses/{classId}": {
+      "schema": { "$ref": "#/entities/MasterClass" },
+      "description": "School-wide master classes managed by Admin and selectable by teachers."
+    },
+    "/masterStudents/{studentId}": {
+      "schema": { "$ref": "#/entities/MasterStudent" },
+      "description": "School-wide master students managed by Admin and auto-populated into teacher classes."
+    },
+    "/bkCases/{caseId}": {
+      "schema": { "$ref": "#/entities/BkCase" },
+      "description": "Counseling (BK) notes and follow-up records managed by active Guru BK and Admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for logins, exports, and admin setting changes."
+    },
+    "/schoolCalendars/{calendarId}": {
+      "schema": { "$ref": "#/entities/SchoolCalendar" },
+      "description": "Shared official school calendars managed by Admin. Active teachers in the same school can only read published/approved versions."
+    },
+    "/calendarAnalyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/CalendarAnalysisRecord" },
+      "description": "AI Calendar Analyzer metadata, extraction results, conflicts, calculation parameters, and approval audit records (Admin only)."
+    },
+    "/teacherCalendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/TeacherCalendarEvent" },
+      "description": "Personal teacher calendar events isolated by ownerId."
+    },
+    "/effectiveWeeks/{planId}": {
+      "schema": { "$ref": "#/entities/EffectiveWeekPlan" },
+      "description": "Teacher effective week calculation records referencing official calendar version."
+    },
+    "/curriculumPlans/{planId}": {
+      "schema": { "$ref": "#/entities/CurriculumPlan" },
+      "description": "Teacher CP and ATP curriculum plans referencing existing LearningObjective IDs."
+    },
+    "/tpAtpMappings/{mappingId}": {
+      "schema": { "$ref": "#/entities/TpAtpMapping" },
+      "description": "AI TP–ATP Mapper records storing dynamic elements, TP element classifications, verification states, and generated ATP sequences."
+    },
+    "/lessonPlans/{planId}": {
+      "schema": { "$ref": "#/entities/LessonPlan" },
+      "description": "Modular RPP / Modul Ajar documents per meeting, unit, or semester."
+    },
+    "/teachingSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/TeachingSchedule" },
+      "description": "Official school schedules (Admin) and personal teacher schedules."
+    },
+    "/documentTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/DocumentTemplate" },
+      "description": "Reusable templates for Administrasi Guru documents."
+    },
+    "/adminArchives/{archiveId}": {
+      "schema": { "$ref": "#/entities/AdminArchiveItem" },
+      "description": "Archived administration document snapshots."
+    },
+    "/documentRevisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/DocumentRevision" },
+      "description": "Append-oriented revision history entries for administration documents."
+    },
+    "/systemBackupConfig/{schoolId}": {
+      "schema": "object",
+      "description": "Non-secret Google Drive backup configuration, folder IDs, schedule (Asia/Makassar), and retention policy per school (Admin write, same-school teacher read)."
+    },
+    "/backupRecords/{backupId}": {
+      "schema": "object",
+      "description": "Verified backup manifest metadata including SHA-256 checksums, document counts, and Drive file IDs (Admin manage, same-school teacher read)."
+    },
+    "/syncLogs/{logId}": {
+      "schema": "object",
+      "description": "Append-only hybrid synchronization activity logs scoped to userId or Admin."
+    }
+  }
+}
