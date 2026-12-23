@@ -22,7 +22,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import { getDriveTokenInfo } from '../lib/firebase';
+import { getDriveTokenInfo, preloadGoogleIdentityServicesScript } from '../lib/firebase';
 import {
   buildAppsScriptTemplate,
   checkSchoolDriveConnection,
@@ -186,6 +186,7 @@ export function DataSaveView({
   }, [mode, onBackupConfigChanged, schoolId]);
 
   useEffect(() => {
+    preloadGoogleIdentityServicesScript();
     void loadConfig();
     void refreshLocalState();
     const unsub = subscribeHybridDbChanges(() => {

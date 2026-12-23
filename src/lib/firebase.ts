@@ -136,6 +136,12 @@ function loadGoogleIdentityServicesScript(): Promise<void> {
   return gisScriptPromise;
 }
 
+export function preloadGoogleIdentityServicesScript(): void {
+  loadGoogleIdentityServicesScript().catch(() => {
+    // non-fatal preload; retry will happen when user clicks Connect
+  });
+}
+
 export function revokeInMemoryDriveAccessToken(): void {
   const tok = cachedDriveAccessToken;
   clearInMemoryDriveAccessToken();
@@ -170,17 +176,20 @@ export async function connectGoogleDriveWithPopup(): Promise<{
     );
   }
 
-  await loadGoogleIdentityServicesScript();
-
-  const oauth2 = (window as unknown as { google?: GoogleGisGlobal }).google?.accounts?.oauth2;
+  let oauth2 = (window as unknown as { google?: GoogleGisGlobal }).google?.accounts?.oauth2;
+  if (!oauth2?.initTokenClient) {
+    await loadGoogleIdentityServicesScript();
+    oauth2 = (window as unknown as { google?: GoogleGisGlobal }).google?.accounts?.oauth2;
+  }
   if (!oauth2?.initTokenClient) {
     throw new Error(
       'Layanan Google Identity Services tidak siap. Muat ulang halaman atau nonaktifkan pemblokir pop-up lalu coba lagi.',
     );
   }
 
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const tokenResp = await new Promise<GisTokenResponse>((resolve, reject) => {
-    const client = oauth2.initTokenClient({
+    const client = oauth2!.initTokenClient({
       client_id: clientId,
       scope: GOOGLE_DRIVE_SCOPES.join(' '),
       prompt: 'select_account consent',
@@ -200,7 +209,7 @@ export async function connectGoogleDriveWithPopup(): Promise<{
         reject(
           new Error(
             err?.type === 'popup_closed'
-              ? 'Jendela pemilihan akun Google Drive ditutup sebelum selesai.'
+              ? `Jendela pemilihan akun Google Drive ditutup sebelum selesai. Jika jendela langsung tertutup otomatis, coba buka aplikasi di tab baru (bukan di dalam preview/iframe), nonaktifkan pemblokir pop-up, dan pastikan origin "${currentOrigin}" terdaftar di Google Cloud Console → Credentials → Authorized JavaScript origins.`
               : err?.type === 'popup_failed_to_open'
                 ? 'Pop-up Google Drive diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.'
                 : err?.message || 'Gagal membuka jendela izin Google Drive.',
