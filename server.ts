@@ -913,6 +913,16 @@ async function startServer() {
     }
   };
 
+  const AI_DEEP_MODEL = 'gemini-helium' as const;
+  const AI_DEEP_THINKING_CONFIG = { thinking_level: 'high' as const };
+  const HUMAN_INDONESIAN_STYLE_RULE = [
+    'GAYA BAHASA MANUSIAWI & ANTI-TEMPLATE (WAJIB):',
+    '- Tulis seperti guru SMP/MTs Indonesia berpengalaman yang merancang perangkat ajar sungguhan untuk kelasnya sendiri: hangat, jernih, membumi, praktis, dan langsung bisa dipakai di ruang kelas.',
+    '- DILARANG menggunakan kalimat klise atau pembuka template AI seperti: "Di era digital saat ini...", "Pada kesempatan kali ini...", "Mari kita bersama-sama...", "Sebagai langkah awal yang sangat penting...", "Dengan penuh semangat...", "memahami secara mendalam", "secara komprehensif", atau paragraf seragam yang bisa ditempel ke materi lain.',
+    '- Variasikan struktur kalimat, panjang paragraf, pilihan kata kerja, analogi, dan contoh nyata sehari-hari siswa (lingkungan sekolah, rumah, pergaulan remaja, tradisi/kehidupan lokal Indonesia).',
+    '- Setiap butir WAJIB terikat erat pada materi spesifik, kode/deskripsi TP, indikator, mata pelajaran, dan kelas pada input. Jika suatu kalimat masih terdengar cocok bila nama materinya diganti topik lain, tulis ulang sampai benar-benar khas untuk materi ini.',
+  ].join('\n');
+
   const startTpAtpJob = (
     res: express.Response,
     runner: (ai: GoogleGenAI) => Promise<CalendarJobResult>,
@@ -1048,7 +1058,8 @@ async function startServer() {
         '- Jika tidak yakin antara dua elemen, set confidenceLevel: "rendah" atau "sedang", isi confidenceNote, agar guru memverifikasi.',
         'Deteksi masalah: TP terlalu umum, kompetensi ganda tak jelas, tumpang tindih, duplikat, kaitan CP lemah, elemen tanpa TP (jangan buat TP baru!). Jangan memaksa jumlah TP setiap elemen harus sama.',
         'HARUS gunakan tpId dan elementId PERSIS seperti input. DILARANG mengarang CP, mengubah teks TP asli, membuat ID TP baru, atau ID elemen baru.',
-        'Seluruh teks dalam Bahasa Indonesia yang jelas, objektif, dan profesional.',
+        'Seluruh teks dalam Bahasa Indonesia yang alami, jelas, objektif, dan profesional—tanpa kalimat template.',
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1063,9 +1074,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Analisis dan petakan seluruh TP berikut ke elemen yang paling tepat:\n${prompt}`,
+        input: `Analisis mendalam dan petakan seluruh TP berikut ke elemen yang paling tepat:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1227,6 +1239,7 @@ async function startServer() {
         '9. Rekomendasi lintas elemen dicatat di crossElementLink tanpa mengubah pemetaan utama TP.',
         `Gaya bahasa: ${styleGuide}`,
         `Kedalaman: ${depthGuide}`,
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1241,9 +1254,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Susun Alur Tujuan Pembelajaran (ATP) yang runtut, alami, dan operasional berdasarkan data berikut:\n${prompt}`,
+        input: `Susun Alur Tujuan Pembelajaran (ATP) yang runtut, alami, tidak template, dan operasional berdasarkan data berikut:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1316,9 +1330,11 @@ async function startServer() {
 
     startTpAtpJob(res, async (ai) => {
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        system_instruction:
-          'Perbarui SATU rumusan ATP agar lugas, alami, jelas, berorientasi pada PROSES pembelajaran peserta didik, dan TIDAK sekadar menyalin atau mengganti sinonim kalimat TP sumber. Pertahankan kompetensi utama TP dan kesetiaan pada CP serta materi. Gunakan Bahasa Indonesia baku yang ringkas dan operasional.',
+        model: AI_DEEP_MODEL,
+        system_instruction: [
+          'Perbarui SATU rumusan ATP agar lugas, alami, jelas, berorientasi pada PROSES pembelajaran peserta didik, dan TIDAK sekadar menyalin atau mengganti sinonim kalimat TP sumber. Pertahankan kompetensi utama TP dan kesetiaan pada CP serta materi.',
+          HUMAN_INDONESIAN_STYLE_RULE,
+        ].join('\n'),
         input: JSON.stringify({
           materiPembelajaran: materialName || undefined,
           mataPelajaran: subject,
@@ -1331,6 +1347,7 @@ async function startServer() {
           kedalaman: depthLevel,
           arahanGuru: note,
         }),
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1389,11 +1406,12 @@ async function startServer() {
         '9. redundancy — Tidak ada pengulangan yang tidak diperlukan',
         '10. no_unsupported — Tidak ada kompetensi baru tanpa dasar CP/TP',
         'JANGAN pernah menyatakan ATP sudah "100% sempurna" atau "resmi" — tekankan bahwa keputusan akhir tetap berada pada guru.',
-        'Gunakan Bahasa Indonesia objektif, ringkas, dan konstruktif.',
+        'Gunakan Bahasa Indonesia yang jernih, objektif, membumi, dan konstruktif—sebutkan contoh nyata dari butir ATP yang dinilai.',
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
         input: JSON.stringify({
           mataPelajaran: subject,
@@ -1403,6 +1421,7 @@ async function startServer() {
           tpSumber: tpMappings,
           daftarAtp: atpItems,
         }),
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1501,6 +1520,7 @@ async function startServer() {
         '- Mengelompokkan serta membandingkan pandangan pro dan kontra yang muncul beserta alasan atau bukti yang digunakan untuk mendukung masing-masing sudut pandang.',
         '- Menganalisis kekuatan, kelogisan, dan keterkaitan antara argumen pendukung dan sanggahan dalam teks diskusi yang disimak secara cermat.',
         '- Mengevaluasi keberimbangan sudut pandang pembicara lalu menyimpulkan pesan, sikap moderat, serta makna tersirat dari keseluruhan simakan teks diskusi.',
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1519,9 +1539,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Susun langkah ATP yang mendalam, mengacu kuat pada seluruh TP dan indikator, serta berurutan logis dari mudah ke sulit (LOTS -> MOTS -> HOTS) untuk satu baris tabel berikut:\n${prompt}`,
+        input: `Susun langkah ATP yang mendalam, mengacu kuat pada seluruh TP dan indikator, berbahasa guru yang alami (bukan template), serta berurutan logis dari mudah ke sulit (LOTS -> MOTS -> HOTS) untuk satu baris tabel berikut:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1611,7 +1632,7 @@ async function startServer() {
         '   (Jika satu TP menggabungkan keterampilan umum seperti "berdasarkan teks yang dibaca, didengar, atau disimak", tetap evaluasi kompetensi/tujuan utamanya dan apakah sangat relevan dengan elemen/CP baris ini.)',
         '3. Untuk mata pelajaran lain (Matematika, IPA, IPS, Informatika, Bahasa Inggris, dll.), gunakan nama elemen dan rumusan CP dari input sebagai acuan utama.',
         '4. SANGAT WAJIB: tidak semua TP harus cocok! Bisa saja dari 5 TP hanya 1, 2, 3, atau bahkan 0 TP yang cocok dengan elemen tersebut. Jangan memaksakan TP yang jelas milik elemen lain menjadi true.',
-        '5. Evaluasi SELURUH tpId pada input tanpa terlewat satu pun dan berikan alasan singkat (maksimal 15 kata) yang jelas dalam Bahasa Indonesia.',
+        '5. Evaluasi SELURUH tpId pada input tanpa terlewat satu pun dan berikan alasan singkat (maksimal 15 kata) yang jelas dalam Bahasa Indonesia alami.',
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1625,9 +1646,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
         input: `Saring TP berikut yang benar-benar sesuai dengan elemen dan CP target:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1733,6 +1755,7 @@ async function startServer() {
         '3. Sertakan 2–3 `indicators` konkret yang dipisahkan tanda titik koma (;), tersusun logis dari MUDAH ke SULIT (misal: mengidentifikasi/menyiapkan -> menganalisis/menyusun -> mengevaluasi/menyampaikan secara kritis).',
         '4. DILARANG mengulang substansi TP yang sudah ada di `existingTps` — buat TP yang benar-benar mengisi celah elemen target.',
         '5. Jaga agar `description` padat dan jelas (sekitar 18–35 kata, maksimal 500 karakter) dan siap masuk ke halaman Kelola TP & buku nilai.',
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1747,9 +1770,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Buatkan ${desiredCount} TP baru yang mendalam, operasional, dan sesuai persis dengan elemen & CP target berikut:\n${prompt}`,
+        input: `Buatkan ${desiredCount} TP baru yang mendalam, operasional, alami, dan sesuai persis dengan elemen & CP target berikut:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -1860,7 +1884,8 @@ async function startServer() {
         '   - "tinggi": KKO & fokus sangat selaras dengan elemen tujuan.',
         '   - "sedang": ada keterkaitan substansi yang kuat namun bisa berkaitan dengan >1 elemen atau perlu sedikit penyesuaian redaksi.',
         '   - "rendah": kedekatan paling memungkinkan dari opsi yang ada, namun guru perlu meninjau kembali.',
-        '4. Tulis `reason` secara mendalam, konkret, dan jelas (1–2 kalimat Bahasa Indonesia) yang menyebut KKO/aktivitas inti TP tersebut serta bagaimana ia terhubung ke elemen & CP tujuan.',
+        '4. Tulis `reason` secara mendalam, konkret, dan jelas (1–2 kalimat Bahasa Indonesia alami) yang menyebut KKO/aktivitas inti TP tersebut serta bagaimana ia terhubung ke elemen & CP tujuan.',
+        HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
       const prompt = JSON.stringify({
@@ -1872,9 +1897,10 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
         input: `Analisis secara mendalam dan tempatkan setiap Sisa TP ke baris elemen yang paling mendekati:\n${prompt}`,
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -2370,58 +2396,93 @@ async function startServer() {
     }
 
     startTpAtpJob(res, async (ai) => {
+      const materialLabel = (Array.isArray(ctx.materialNames) ? ctx.materialNames : [])
+        .map((m) => String(m ?? '').trim())
+        .filter(Boolean)
+        .join(', ');
+      const activeModelLabel = selectedModel === 'Lainnya' ? customModelName || 'Model Kustom' : selectedModel;
+
       const moduleInstructions: Record<string, string> = {
         design: [
-          'Anda adalah pakar desain pembelajaran Kurikulum Merdeka dan Pembelajaran Mendalam (Deep Learning).',
-          'Tugas: Susun modul DESAIN PEMBELAJARAN (Praktik Pedagogis, Kemitraan, Lingkungan, Pemanfaatan Digital, Media, Diferensiasi, Pertanyaan Pemantik, Pengetahuan Awal, dan Rekomendasi Dimensi Profil Lulusan).',
+          'Anda adalah guru senior sekaligus perancang pembelajaran Kurikulum Merdeka dan Pembelajaran Mendalam (Deep Learning).',
+          'Tugas: Susun modul DESAIN PEMBELAJARAN yang BENAR-BENAR KHAS untuk materi, kelas, elemen, dan TP pada input — bukan salinan desain umum yang bisa dipakai di materi lain.',
           'ATURAN KETAT:',
-          '1. Nilai apakah `selectedModel` cocok dengan kata kerja operasional (KKO) dan produk pada `tps`. Jika kurang cocok, isi `modelFitStatus: "perlu_penyesuaian"`, jelaskan secara jujur di `modelWarning`, dan usulkan model alternatif di `suggestedAlternativeModel`.',
-          '2. Gunakan istilah 8 Dimensi Profil Lulusan resmi: "Keimanan dan Ketakwaan terhadap Tuhan YME", "Kewargaan", "Penalaran Kritis", "Kreativitas", "Kolaborasi", "Kemandirian", "Kesehatan", "Komunikasi". Rekomendasikan hanya 2–4 dimensi yang PALING relevan (jangan pilih semua 8).',
-          '3. Pemanfaatan digital harus bersifat opsional/realistis (tetap jalan jika fasilitas minim).',
-          '4. Bahasa Indonesia formal, konkret, langsung dapat dipakai guru SMP/SD/SMA.',
+          '1. Nilai secara jujur apakah `selectedModel` cocok dengan kata kerja operasional (KKO) dan produk akhir pada `tps`. Jika kurang pas, isi `modelFitStatus: "perlu_penyesuaian"`, jelaskan alasannya di `modelWarning`, dan usulkan alternatif di `suggestedAlternativeModel`.',
+          '2. `pedagogicalStrategy` & `methodDetail`: jelaskan mengapa strategi dan metode tersebut efektif khusus untuk karakteristik materi ini (misal kesalahan umum siswa pada topik ini atau tantangan konkret yang dijumpai di kelas).',
+          '3. `partnership`, `learningEnvironment`, `mediaResources`: sebutkan contoh konkret yang realistis di sekolah Indonesia (bukan frase kabur seperti "sumber autentik" atau "media relevan" — sebut jenis teks/benda/kasus/situasi nyata yang pas dengan materi!).',
+          '4. `digitalUtilization`: opsional dan membumi (rencana tetap berjalan mulus bila proyektor/internet padam).',
+          '5. `differentiation`: tulis konkret 3 lapis (Konten, Proses, Produk) yang menyebut langsung topik materi & jenis dukungan scaffolding nyata bagi siswa yang masih kesulitan vs tantangan bagi yang sudah mahir.',
+          '6. `essentialQuestions`: 3 pertanyaan pemantik bernada obrolan manusiawi yang memancing rasa ingin tahu remaja SMP/SD/SMA terhadap fenomena nyata terkait materi (bukan pertanyaan hafalan "Apa pengertian...?").',
+          '7. `initialKnowledge`: rumuskan secara realistis bekal awal sekaligus miskonsepsi yang sering dibawa siswa tentang materi ini.',
+          '8. Gunakan istilah resmi 8 Dimensi Profil Lulusan: "Keimanan dan Ketakwaan terhadap Tuhan YME", "Kewargaan", "Penalaran Kritis", "Kreativitas", "Kolaborasi", "Kemandirian", "Kesehatan", "Komunikasi". Pilih 2–4 yang paling relevan saja.',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
         experience: [
-          'Anda adalah praktisi Pembelajaran Mendalam (Mindful, Meaningful, Joyful) untuk EduLog Pro.',
-          'Tugas: Susun modul PENGALAMAN BELAJAR operasional dalam 3 fase wajib: `memahami` (Pendahuluan), `mengaplikasi` (Kegiatan Inti), dan `merefleksi` (Penutup).',
-          `ATURAN SINTAKS: Fase \`mengaplikasi\` WAJIB mengikuti urutan sintaks model "${selectedModel === 'Lainnya' ? customModelName || 'Model Kustom' : selectedModel}" yang diberikan di \`modelSyntax\` secara PERSIS (satu step per sintaks).`,
-          `ATURAN WAKTU: Total \`durationMinutes\` seluruh step di \`memahami\` + \`mengaplikasi\` + \`merefleksi\` HARUS tepat sama dengan ${totalMinutes} menit.`,
-          'ATURAN KUALITAS:',
-          '- Tulis `teacherActivity` dan `studentActivity` secara konkret dan operasional (sebut topik materi dan aksi nyata, bukan kalimat klise/generik).',
-          '- Integrasikan prinsip Mindful (kesadaran/fokus), Meaningful (konteks nyata/alasan), dan Joyful (interaktif/apresiasi/ice breaking ringan) secara alami.',
-          '- Cantumkan tautan `tpLink` (kode TP) dan `assessmentLink` pada setiap langkah.',
-          '- Sertakan `teacherReflection` dan `remedialEnrichment` yang aplikatif.',
+          'Anda adalah guru praktisi Pembelajaran Mendalam (Mindful, Meaningful, Joyful) yang merancang skenario pertemuan nyata di kelas.',
+          'Tugas: Susun modul PENGALAMAN BELAJAR yang hidup, spesifik, dan terasa ditulis langsung oleh guru yang akan mengajar besok pagi—dalam 3 fase wajib: `memahami` (Pendahuluan), `mengaplikasi` (Kegiatan Inti), dan `merefleksi` (Penutup).',
+          `ATURAN SINTAKS: Fase \`mengaplikasi\` WAJIB mengikuti urutan sintaks model "${activeModelLabel}" pada \`modelSyntax\` secara PERSIS (satu step per sintaks).`,
+          `ATURAN WAKTU: Total \`durationMinutes\` seluruh step di \`memahami\` + \`mengaplikasi\` + \`merefleksi\` HARUS tepat ${totalMinutes} menit dan proporsional (kegiatan inti paling besar).`,
+          'ATURAN KEDALAMAN & KEASLIAN (ANTI-TEMPLATE):',
+          '- Setiap `teacherActivity` harus memuat aksi nyata guru + contoh kalimat pendek/pertanyaan lisan alami yang benar-benar akan diucapkan di kelas sesuai materi & TP.',
+          '- Setiap `studentActivity` harus menggambarkan aksi konkret yang bisa dilihat/didengar (menandai kata kunci pada teks X, membandingkan kasus Y, menulis argumen Z, berdiskusi berpasangan, memberi komentar membangun) — bukan kalimat hambar "melaksanakan tahap secara aktif".',
+          '- `mediaResource`: sebut media spesifik yang sesuai materi (misalnya potongan berita lokal, contoh paragraf/diagram khusus topik ini, kartu kasus).',
+          '- Integrasikan Mindful (fokus/kesadaran), Meaningful (alasan nyata/manfaat bagi siswa), dan Joyful (rasa senang/apresiasi/tantangan ringan yang alami) tanpa terkesan tempelan.',
+          '- Cantumkan `tpLink` (kode TP) dan `assessmentLink` yang cocok dengan tahap tersebut.',
+          '- `teacherReflection`: 3 pertanyaan evaluasi diri guru yang spesifik terhadap keberhasilan langkah dan potensi hambatan pada materi ini.',
+          '- `remedialEnrichment`: langkah remedial konkret (misal untuk miskonsepsi spesifik di materi ini) dan pengayaan menantang bagi siswa yang tuntas cepat.',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
         assessment: [
-          'Anda adalah pakar asesmen autentik Kurikulum Merdeka.',
-          'Tugas: Lakukan ANALISIS ELEMEN setiap TP terlebih dahulu (`tpAnalyses`: kompetensi, objek/materi, aktivitas, produk/unjuk kerja, indikator, bentuk sumatif yang tepat), lalu susun:',
-          '1. `diagnostic` (Asesmen Awal): tepat 2–3 pertanyaan lisan pemantik + tujuan + aspek diamati + interpretasi hasil.',
-          '2. `formative` (Asesmen Formatif): 3–4 baris tabel observasi proses yang relevan dengan TP dan langkah belajar.',
-          '3. `summative` (Asesmen Sumatif): WAJIB selaras dengan kompetensi dominan TP (Menulis→Produk/Karya tertulis, Berbicara→Unjuk kerja lisan/presentasi, Menyimak→Pemahaman simakan, Membaca/Memirsa→Analisis teks). JANGAN otomatis memilih presentasi jika TP tidak menuntut keterampilan berbicara.',
+          'Anda adalah perancang asesmen autentik Kurikulum Merdeka yang sangat teliti dan praktis.',
+          'Tugas: Susun paket ASESMEN MENDALAM yang siap langsung dipakai guru di kelas (bukan ringkasan umum!).',
+          '1. `tpAnalyses`: bedah setiap TP secara jujur (kompetensi inti/KKO, objek materi spesifik, jenis aktivitas, produk/unjuk kerja konkret, 2–4 indikator ketercapaian yang teramati dan berjenjang, serta bentuk sumatif yang paling tepat).',
+          '2. `diagnostic` (Asesmen Awal): susun TEPAT 3 pertanyaan diagnostik kontekstual (lisan/tulis singkat 3–5 menit) untuk memetakan bekal awal sekaligus menangkap miskonsepsi khas pada materi ini. Untuk tiap pertanyaan isi lengkap `purpose`, `observedAspect`, dan `interpretation` (tindak lanjut guru nyata bila jawaban siswa masih keliru vs sudah tepat).',
+          '3. `formative` (Asesmen Formatif): buat 4 baris observasi proses yang terkait erat dengan momen kegiatan pada `existingExperience` (jika tersedia) dan indikator TP. Tulis `evidenceExample` berupa contoh ucapan/tulisan/perilaku siswa yang nyata di kelas, serta `followUpAction` berupa umpan balik langsung guru (bukan kalimat umum "berikan bimbingan").',
+          '4. `summative` (Asesmen Sumatif MENDALAM): WAJIB selaras dengan kompetensi dominan TP (Menulis→karya tertulis autentik, Berbicara→unjuk kerja lisan/presentasi, Menyimak→pemahaman simakan berbasis rekaman/pembacaan guru, Membaca/Memirsa→analisis teks/visual berbasis bukti; jangan otomatis memilih presentasi jika TP bukan berbicara).',
+          '   - `instrumentTitle`: judul asesmen yang spesifik dan membumi.',
+          '   - `instructions`: petunjuk pengerjaan lengkap dan ramah bagi siswa (durasi, aturan, format jawaban, kriteria singkat).',
+          '   - `tasks`: susun 4–6 butir soal/tugas BERBASIS STIMULUS yang mendalam dan berjenjang dari penerapan (C3) hingga analisis, evaluasi, atau penciptaan (C4–C6). Sertakan mini-stimulus/kasus/kutipan konkret langsung di dalam butir soal bila diperlukan — jangan pernah menulis soal pendek kabur seperti "Jelaskan materi yang telah dipelajari!".',
+          '   - `expectedProduct`: deskripsi rinci hasil akhir yang harus dikumpulkan/ditampilkan siswa.',
+          '   - `answerKeyOrCriteria`: kunci jawaban konkret atau acuan jawaban tiap butir tugas, rincian skor per nomor (total 100), panduan konversi nilai, serta catatan tindak lanjut remedial & pengayaan spesifik per kompetensi.',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
         lkpd: [
-          'Anda adalah perancang Lembar Kerja Peserta Didik (LKPD) bermutu tinggi untuk EduLog Pro.',
-          'Tugas: Susun LKPD lengkap 11 komponen sesuai struktur JSON: title, subtitle, objective, studentInstructions, toolsAndMaterials, stimulusText (stimulus kontekstual nyata & kaya, bukan kalimat kosong), activitySteps, tasks (minimal 3 tugas bertahap dari mudah ke HOTS sesuai TP), workspaceTable (tabel kerja siswa siap cetak dengan kolom & baris bermakna), expectedProduct, dan studentReflection (3 pertanyaan refleksi).',
-          'Selaraskan langsung dengan TP, materi, dan model pembelajaran yang dipilih guru.',
+          'Anda adalah guru kreatif perancang Lembar Kerja Peserta Didik (LKPD) cetak yang benar-benar disukai siswa—hangat, membumi, interaktif, dan SANGAT BERBEDA suasananya dari teks RPP.',
+          'Tugas: Susun LKPD lengkap 11 komponen yang siap dicetak dan langsung dikerjakan siswa tanpa guru harus menjelaskan ulang kalimat membingungkan:',
+          '- `title` & `subtitle`: judul yang menarik, dekat dengan dunia siswa, dan khas untuk materi ini (hindari judul kering "LKPD Materi X").',
+          '- `objective`: tulis dalam sudut pandang siswa yang hangat ("Setelah mengerjakan lembar ini, kamu bisa...").',
+          '- `studentInstructions`: 4–5 petunjuk kerja yang jelas, ramah, dan langsung membimbing siswa (gunakan sapaan "kamu/kalian").',
+          '- `toolsAndMaterials`: daftar alat/bahan nyata yang benar-benar digunakan dalam lembar kerja ini.',
+          '- `stimulusText`: WAJIB buat STIMULUS ASLI & KAYA (sekitar 130–240 kata) yang ditulis khusus untuk materi ini—boleh berupa kutipan teks autentik, kisah pendek keseharian remaja Indonesia, dialog situasi nyata, kasus sekolah/masyarakat, atau ringkasan data/perbandingan konkret. Stimulus ini HARUS benar-benar dirujuk oleh pertanyaan di `tasks`! Dilarang menulis stimulus umum 1–2 kalimat.',
+          '- `activitySteps`: 4–6 langkah belajar berjenjang yang alami (membaca/mengamati stimulus → menandai & bertanya → mendiskusikan/menganalisis → merancang/menyusun hasil → saling memeriksa), menyebut langsung unsur pada `stimulusText`.',
+          '- `tasks`: 4–6 tugas bertahap dari mudah (C2: menemukan informasi dari stimulus) → sedang (C3–C4: membandingkan, mengelompokkan, atau menganalisis bukti dari stimulus) → menantang/HOTS (C5–C6: memberi alasan kritis, memperbaiki, atau menciptakan gagasan/produk asli). Setiap tugas memiliki `responseHint` sebagai pancingan berpikir siswa (bukan bocoran jawaban).',
+          '- `workspaceTable`: tabel kerja siap cetak dengan `title`, `columns` yang spesifik untuk topik (bukan kolom generik "No | Aspek | Keterangan"), dan 3–5 `rows` berisi pemandu baris di kolom pertama serta ruang kosong/petunjuk singkat di kolom lain untuk diisi siswa.',
+          '- `expectedProduct`: gambaran nyata hasil akhir yang bisa dibanggakan siswa.',
+          '- `studentReflection`: 3 pertanyaan refleksi diri bernada akrab dan jujur yang menyentuh keterampilan spesifik materi ini, bagian yang paling menantang, dan hubungannya dengan kehidupan sehari-hari siswa.',
+          'Selaraskan substansi dengan TP, materi, model pembelajaran, dan (bila tersedia) `existingDesign` & `existingExperience`, TETAP gunakan suara penulisan LKPD yang segar dan berbeda dari RPP.',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
         rubric: [
           'Anda adalah pakar penilaian rubrik autentik Kurikulum Merdeka.',
-          'Tugas: Susun RUBRIK PENILAIAN skala 1–4 yang spesifik, teramati, dan terukur per indikator (1 Kurang, 2 Cukup, 3 Baik, 4 Sangat Baik).',
+          'Tugas: Susun RUBRIK PENILAIAN skala 1–4 yang spesifik, teramati secara kasat mata, dan adil bagi siswa (1 = Mulai Berkembang, 2 = Cukup Berkembang, 3 = Berkembang Sesuai Harapan, 4 = Sangat Berkembang).',
           'ATURAN KETAT:',
-          '1. Buat 4–5 kriteria `lkpdCriteria` yang mengacu langsung pada TP dan LKPD, dengan deskriptor level 1–4 yang JELAS perbedaannya secara kualitatif/kuantitatif (hindari kalimat malas seperti "baik/sangat baik" tanpa bukti teramati).',
-          '2. Total `weightPercent` di `lkpdCriteria` harus berjumlah 100.',
+          '1. Buat 4–5 kriteria `lkpdCriteria` yang mengacu langsung pada TP dan tugas/produk spesifik di `existingLkpd` (jika tersedia). Deskriptor level 1–4 harus memuat bukti teramati yang jelas perbedaannya (misal ketepatan bukti/argumen, kelengkapan unsur, orisinalitas, struktur/kaidah nyata materi ini) — DILARANG menggunakan kata malas seperti "cukup baik/baik/sangat baik" tanpa kriteria pembeda.',
+          '2. Total `weightPercent` di `lkpdCriteria` wajib berjumlah 100.',
           '3. Set `includePresentationRubric: true` dan isi `presentationCriteria` (bobot total 100) HANYA jika TP secara eksplisit menuntut keterampilan berbicara/presentasi/unjuk kerja lisan. Jika tidak, set `false` dan `presentationCriteria: []` lalu jelaskan alasannya di `presentationRationale`.',
-          '4. Cantumkan rumus transparan: "Nilai akhir = (Skor perolehan / Skor maksimal) × 100" di `scoreFormulaNote`.',
+          '4. Cantumkan rumus transparan: "Nilai akhir = (Skor perolehan / Skor maksimal) × 100" di `scoreFormulaNote`, serta catatan praktis penskoran untuk guru di `teacherScoringNotes` (cara memberi umpan balik manusiawi tanpa menjatuhkan kepercayaan diri siswa).',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
         alignment: [
-          'Anda adalah auditor kualitas perangkat ajar (Learning Alignment Checker) EduLog Pro.',
-          'Tugas: Periksa secara JUJUR, KRITIS, dan mendalam keselarasan antara:',
+          'Anda adalah auditor kualitas perangkat ajar (Learning Alignment Checker) yang jujur, teliti, dan berpihak pada guru.',
+          'Tugas: Periksa secara KRITIS keselarasan antara:',
           '1. TP → Desain & Model Pembelajaran',
           '2. Alokasi Waktu → Langkah Pembelajaran',
           '3. TP → Langkah Pengalaman Belajar',
-          '4. TP → LKPD',
+          '4. TP → LKPD (termasuk apakah stimulus & tugas LKPD benar-benar menagih KKO pada TP)',
           '5. TP → Indikator Asesmen (Awal, Formatif, Sumatif)',
           '6. Asesmen & LKPD → Rubrik Penilaian',
-          'ATURAN KEJUJURAN: Beri status "Sesuai" | "Perlu perbaikan" | "Belum terukur". JANGAN pernah memberi "Sesuai" jika ada komponen yang kosong, tidak terukur, keterampilan TP tidak muncul di asesmen/rubrik, atau waktu tidak seimbang.',
+          'ATURAN KEJUJURAN: Beri status "Sesuai" | "Perlu perbaikan" | "Belum terukur". JANGAN pernah memberi "Sesuai" bila komponen kosong, terlalu umum/template, KKO TP tidak muncul di asesmen/rubrik, atau alokasi waktu tidak realistis. Tulis temuan dan rekomendasi perbaikan yang spesifik dan mudah ditindaklanjuti guru.',
+          HUMAN_INDONESIAN_STYLE_RULE,
         ].join('\n'),
       };
 
@@ -2433,9 +2494,17 @@ async function startServer() {
       });
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: AI_DEEP_MODEL,
         system_instruction: moduleInstructions[moduleKey],
-        input: `Hasilkan modul "${moduleKey}" secara lengkap, kontekstual, dan siap dipakai guru berdasarkan data EduLog Pro berikut:\n${promptPayload}`,
+        input: [
+          `Susun modul "${moduleKey}" yang MENDALAM, otentik, tidak template, dan siap langsung dipakai guru.`,
+          materialLabel ? `Fokus materi utama: ${materialLabel}.` : '',
+          `Pastikan setiap kalimat, contoh, stimulus, pertanyaan, dan tugas khas untuk materi/TP/kelas berikut:`,
+          promptPayload,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
           type: 'text',
@@ -2680,10 +2749,15 @@ async function startServer() {
       }
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
-          'Anda adalah asisten penyusunan administrasi kurikulum Indonesia (Kurikulum Merdeka) untuk guru. Berikan respons ringkas, terstruktur, praktis dalam Bahasa Indonesia yang baku dan sopan. Hanya buat draf saran untuk ditinjau guru. Jangan pernah mengarang tanggal libur nasional resmi atau menyertakan identitas pribadi siswa.',
+        model: AI_DEEP_MODEL,
+        system_instruction: [
+          'Anda adalah guru senior sekaligus konsultan penyusunan administrasi Kurikulum Merdeka Indonesia.',
+          'Berikan draf saran yang ringkas, terstruktur, praktis, dan siap ditinjau guru dalam Bahasa Indonesia yang alami dan sopan—tidak kaku seperti template AI.',
+          'Jangan pernah mengarang tanggal libur nasional resmi atau menyertakan identitas pribadi siswa.',
+          HUMAN_INDONESIAN_STYLE_RULE,
+        ].join('\n'),
         input: promptParts.join('\n\n'),
+        generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
       });
 

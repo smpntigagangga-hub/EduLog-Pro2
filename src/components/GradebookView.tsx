@@ -275,15 +275,29 @@ export function GradebookView({
     setUhToDelete(null);
   };
 
-  const openAddTp = () => {
+  const openAddTp = (preselectedMaterialId?: string) => {
+    if (materials.length === 0) {
+      setViewMode('tp');
+      notify(
+        'warning',
+        'Tambahkan Materi Pembelajaran terlebih dahulu pada Langkah 1 sebelum menambah TP.',
+      );
+      return;
+    }
     setEditingTp(null);
     setTpCode(`TP-${tps.length + 1}`);
     setTpDesc('');
     setTpWeight(Math.round(100 / Math.max(1, tps.length + 1)));
     setTpFormativeCols('Kuis 1, LKPD 1');
-    setTpMaterialIds(
-      materialFilter !== 'all' && materialFilter !== 'unlinked' ? [materialFilter] : [],
-    );
+    if (preselectedMaterialId && materialMap.has(preselectedMaterialId)) {
+      setTpMaterialIds([preselectedMaterialId]);
+    } else if (materialFilter !== 'all' && materialFilter !== 'unlinked' && materialMap.has(materialFilter)) {
+      setTpMaterialIds([materialFilter]);
+    } else if (materials.length === 1) {
+      setTpMaterialIds([materials[0].id]);
+    } else {
+      setTpMaterialIds([]);
+    }
     setTpModalOpen(true);
   };
 
@@ -323,6 +337,10 @@ export function GradebookView({
 
     const now = new Date().toISOString();
     const cleanedMaterialIds = tpMaterialIds.filter((id) => materialMap.has(id)).slice(0, 20);
+    if (!editingTp && cleanedMaterialIds.length === 0) {
+      notify('warning', 'Pilih minimal 1 Materi Pembelajaran untuk TP ini agar mudah ditarik di Administrasi & RPP.');
+      return;
+    }
     const materialSummary = cleanedMaterialIds
       .map((id) => materialMap.get(id)?.name || '')
       .filter(Boolean)
@@ -546,10 +564,10 @@ export function GradebookView({
                 Belum ada Tujuan Pembelajaran (TP) pada Bank TP Anda.
               </p>
               <button
-                onClick={openAddTp}
+                onClick={() => openAddTp()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> Tambah TP Pertama
+                <Plus className="w-4 h-4" /> {materials.length === 0 ? 'Buat Materi di Kelola TP' : 'Tambah TP Pertama'}
               </button>
             </div>
           ) : (
@@ -570,7 +588,7 @@ export function GradebookView({
                   </button>
                 ))}
                 <button
-                  onClick={openAddTp}
+                  onClick={() => openAddTp()}
                   className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:border-indigo-400 hover:text-indigo-600 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" /> Tambah TP
@@ -1224,28 +1242,47 @@ export function GradebookView({
         </div>
       )}
 
-      {/* Mode 4: Unified TP Bank */}
+      {/* Mode 4: Unified TP Bank (Materi-first workflow) */}
       {viewMode === 'tp' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-5">
+          {/* Header & Step Flow Indicator */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Bank Tujuan Pembelajaran (Seluruh Kelas)
+                Bank Materi &amp; Tujuan Pembelajaran (Seluruh Kelas)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Cukup kelola TP sekali di sini — setiap TP yang ditambah, diubah, atau dihapus
-                otomatis terbaca di seluruh kelas yang Anda ampu. Penilaian Ulangan Harian, STS,
-                dan SAS dilakukan di tab <strong>Penilaian Sumatif</strong>.
+                Alur penyusunan: <strong>1) Tambah Materi</strong> terlebih dahulu, lalu{' '}
+                <strong>2) Tambah TP</strong> langsung di dalam materi terkait agar otomatis rapi
+                saat ditarik ke <strong>Administrasi Guru &amp; RPP Modular</strong>.
               </p>
             </div>
-            <button
-              onClick={openAddTp}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0 w-fit"
-            >
-              <Plus className="w-4 h-4" /> Tambah TP
-            </button>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold shrink-0">
+              <span
+                className={`px-2.5 py-1 rounded-lg border ${
+                  materials.length > 0
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-900 dark:text-emerald-300'
+                    : 'bg-indigo-50 border-indigo-200 text-indigo-700 dark:bg-indigo-950/40 dark:border-indigo-900 dark:text-indigo-300'
+                }`}
+              >
+                1. Materi ({materials.length})
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              <span
+                className={`px-2.5 py-1 rounded-lg border ${
+                  materials.length === 0
+                    ? 'bg-slate-100 border-slate-200 text-slate-400 dark:bg-slate-800 dark:border-slate-700'
+                    : tps.length > 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-900 dark:text-emerald-300'
+                      : 'bg-indigo-50 border-indigo-200 text-indigo-700 dark:bg-indigo-950/40 dark:border-indigo-900 dark:text-indigo-300'
+                }`}
+              >
+                2. TP per Materi ({tps.length})
+              </span>
+            </div>
           </div>
 
+          {/* Step 1: Material Manager */}
           <MaterialManagerPanel
             user={user}
             activeClass={activeClass}
@@ -1257,46 +1294,89 @@ export function GradebookView({
             onSelectMaterialFilter={setMaterialFilter}
             onSaveMaterial={onSaveMaterial}
             onDeleteMaterial={onDeleteMaterial}
+            onAddTpForMaterial={(matId) => openAddTp(matId)}
             notify={notify}
           />
 
-          {tps.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Belum ada Tujuan Pembelajaran (TP) pada Bank TP Anda.
-              </p>
-              <button
-                onClick={openAddTp}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" /> Tambah TP Pertama
-              </button>
-            </div>
-          ) : filteredTpsForTab.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center space-y-3">
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {materialFilter === 'unlinked'
-                  ? 'Semua TP sudah terhubung dengan materi pembelajaran.'
-                  : 'Belum ada TP yang dihubungkan dengan materi ini. Edit TP atau tambah TP baru lalu centang materi terkait.'}
-              </p>
+          {/* Step 2: TP Section grouped by Materi */}
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <div>
+                <h4 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Langkah 2 · Daftar Tujuan Pembelajaran ({filteredTpsForTab.length}
+                  {materialFilter !== 'all' ? ` dari ${tps.length}` : ''})
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {materials.length === 0
+                    ? 'Selesaikan Langkah 1 (tambahkan minimal 1 materi) untuk mengaktifkan penambahan TP.'
+                    : 'TP dikelompokkan per materi. Klik "+ Tambah TP" pada materi terkait agar langsung terhubung.'}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setMaterialFilter('all')}
-                className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                onClick={() => openAddTp()}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 w-fit transition-colors ${
+                  materials.length === 0
+                    ? 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
               >
-                Tampilkan Semua TP
+                <Plus className="w-4 h-4" /> Tambah TP
               </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredTpsForTab.map((tp) => {
+
+            {tps.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center space-y-3">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  {materials.length === 0
+                    ? 'Belum ada Materi dan TP. Silakan tambahkan Materi Pembelajaran terlebih dahulu pada Langkah 1 di atas.'
+                    : 'Materi sudah siap! Sekarang tambahkan Tujuan Pembelajaran (TP) pertama yang terhubung ke materi Anda.'}
+                </p>
+                {materials.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openAddTp(materials[0].id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" /> Tambah TP pada &ldquo;{materials[0].name}&rdquo;
+                  </button>
+                )}
+              </div>
+            ) : filteredTpsForTab.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center space-y-3">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  {materialFilter === 'unlinked'
+                    ? 'Semua TP sudah terhubung dengan materi pembelajaran.'
+                    : 'Belum ada TP pada materi ini. Klik tombol di bawah untuk langsung menambah TP pada materi ini.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {materialFilter !== 'all' && materialFilter !== 'unlinked' && (
+                    <button
+                      type="button"
+                      onClick={() => openAddTp(materialFilter)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Tambah TP di Materi Ini
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMaterialFilter('all')}
+                    className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Tampilkan Semua Materi
+                  </button>
+                </div>
+              </div>
+            ) : (() => {
+              const renderTpCard = (tp: LearningObjective, keySuffix = '') => {
                 const linkedMats = (tp.materialIds || [])
                   .map((id) => materialMap.get(id))
                   .filter((m): m is LearningMaterial => Boolean(m));
                 return (
                   <div
-                    key={tp.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3"
+                    key={`${tp.id}${keySuffix}`}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -1329,22 +1409,26 @@ export function GradebookView({
                         </button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {linkedMats.length > 0 ? (
-                        linkedMats.map((m) => (
+                    {linkedMats.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-slate-400">Lintas materi:</span>
+                        {linkedMats.map((m) => (
                           <span
                             key={m.id}
                             className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-900 text-[11px] font-semibold text-sky-700 dark:text-sky-300"
                           >
                             {m.name}
                           </span>
-                        ))
-                      ) : (
+                        ))}
+                      </div>
+                    )}
+                    {linkedMats.length === 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                          Belum terhubung materi
+                          Belum terhubung materi — klik Edit untuk memilih materi
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    )}
                     <div className="text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
                       Kolom Formatif:{' '}
                       <span className="font-medium text-slate-700 dark:text-slate-300">
@@ -1353,9 +1437,87 @@ export function GradebookView({
                     </div>
                   </div>
                 );
-              })}
-            </div>
-          )}
+              };
+
+              if (materialFilter !== 'all' || materials.length === 0) {
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {filteredTpsForTab.map((tp) => renderTpCard(tp))}
+                  </div>
+                );
+              }
+
+              const unlinkedTps = tps.filter(
+                (tp) => !tp.materialIds || !tp.materialIds.some((id) => materialMap.has(id)),
+              );
+
+              return (
+                <div className="space-y-4">
+                  {materials.map((mat) => {
+                    const groupTps = tps.filter((tp) => (tp.materialIds || []).includes(mat.id));
+                    return (
+                      <div
+                        key={`grp-${mat.id}`}
+                        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 overflow-hidden"
+                      >
+                        <div className="px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {mat.name}
+                              <span className="ml-2 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                                ({groupTps.length} TP)
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {mat.subject} · Fase {mat.phase}
+                              {mat.className ? ` · Kelas ${mat.className}` : ''} · {mat.semester || activeClass.semester}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openAddTp(mat.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> Tambah TP
+                          </button>
+                        </div>
+                        <div className="p-4">
+                          {groupTps.length === 0 ? (
+                            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-3">
+                              Belum ada TP pada materi <strong>{mat.name}</strong>. Klik{' '}
+                              <strong>+ Tambah TP</strong> untuk menambahkannya.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {groupTps.map((tp) => renderTpCard(tp, `-${mat.id}`))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {unlinkedTps.length > 0 && (
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20 overflow-hidden">
+                      <div className="px-4 py-3 border-b border-amber-200/80 dark:border-amber-900/80 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                            TP Belum Terhubung Materi ({unlinkedTps.length})
+                          </div>
+                          <div className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                            TP lama berikut belum memiliki materi induk. Klik <strong>Edit</strong> untuk menghubungkannya ke materi.
+                          </div>
+                        </div>
+                      </div>
+                      <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {unlinkedTps.map((tp) => renderTpCard(tp, '-unlinked'))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
@@ -1456,7 +1618,7 @@ export function GradebookView({
                   {editingTp ? 'Edit Tujuan Pembelajaran' : 'Tambah Tujuan Pembelajaran'}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Perubahan otomatis berlaku untuk seluruh kelas yang Anda ampu.
+                  Pilih materi induk terlebih dahulu agar TP tersusun rapi dan mudah ditarik di Administrasi &amp; RPP.
                 </p>
               </div>
               <button
@@ -1466,6 +1628,47 @@ export function GradebookView({
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">
+                Materi Pembelajaran {!editingTp && <span className="text-rose-500">*</span>}{' '}
+                <span className="font-normal text-slate-500">(bisa pilih lebih dari satu)</span>
+              </label>
+              {materials.length === 0 ? (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-dashed border-amber-300 dark:border-amber-800 rounded-xl px-3 py-2">
+                  Belum ada materi terdaftar. Tambahkan materi terlebih dahulu di <strong>Langkah 1 · Materi Pembelajaran</strong>.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+                  {materials.map((m) => {
+                    const checked = tpMaterialIds.includes(m.id);
+                    return (
+                      <label
+                        key={m.id}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-indigo-100/80 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-semibold'
+                            : 'hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setTpMaterialIds((prev) =>
+                              prev.includes(m.id)
+                                ? prev.filter((id) => id !== m.id)
+                                : [...prev, m.id],
+                            )
+                          }
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span className="truncate">{m.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
@@ -1515,46 +1718,6 @@ export function GradebookView({
                 Penilaian sumatif (Ulangan Harian, STS, dan SAS) dikelola terpisah di tab{' '}
                 <strong>Penilaian Sumatif</strong>.
               </p>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1.5">
-                Hubungkan ke Materi Pembelajaran (bisa pilih lebih dari satu)
-              </label>
-              {materials.length === 0 ? (
-                <p className="text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2">
-                  Belum ada materi terdaftar. Tambahkan materi terlebih dahulu di panel <strong>Kelola Materi Pembelajaran</strong> pada tab Kelola TP.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
-                  {materials.map((m) => {
-                    const checked = tpMaterialIds.includes(m.id);
-                    return (
-                      <label
-                        key={m.id}
-                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-indigo-100/80 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-semibold'
-                            : 'hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setTpMaterialIds((prev) =>
-                              prev.includes(m.id)
-                                ? prev.filter((id) => id !== m.id)
-                                : [...prev, m.id],
-                            )
-                          }
-                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <span className="truncate">{m.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button

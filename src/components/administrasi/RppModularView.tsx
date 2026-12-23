@@ -788,6 +788,10 @@ export function RppModularView({
       try {
         if (isStaticHostWithoutBackend()) {
           const localData = runLocal();
+          notify(
+            'info',
+            'Hosting statis tidak terhubung ke backend AI — hasil sementara memakai template Mode Lokal. Hubungkan backend Node.js + GEMINI_API_KEY untuk hasil AI mendalam.',
+          );
           await applyModuleResult(moduleKey, 'local', localData);
           return;
         }
@@ -807,7 +811,10 @@ export function RppModularView({
         if (apiRes.ok) {
           await applyModuleResult(moduleKey, 'ai', apiRes.data);
         } else {
-          notify('info', `${apiRes.error} Menggunakan Mode Lokal (Gratis) sebagai cadangan.`);
+          notify(
+            'error',
+            `${apiRes.error} Sementara memakai template Mode Lokal (hasil bisa seragam antar RPP).`,
+          );
           await applyModuleResult(moduleKey, 'local', runLocal());
         }
       } finally {

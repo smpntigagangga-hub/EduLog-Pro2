@@ -30,6 +30,7 @@ interface MaterialManagerPanelProps {
   onSelectMaterialFilter?: (materialId: string) => void;
   onSaveMaterial?: (material: LearningMaterial) => Promise<void>;
   onDeleteMaterial?: (materialId: string) => void;
+  onAddTpForMaterial?: (materialId: string) => void;
   notify: (type: 'success' | 'error' | 'info' | 'warning', msg: string) => void;
 }
 
@@ -44,6 +45,7 @@ export function MaterialManagerPanel({
   onSelectMaterialFilter,
   onSaveMaterial,
   onDeleteMaterial,
+  onAddTpForMaterial,
   notify,
 }: MaterialManagerPanelProps) {
   const [expanded, setExpanded] = useState(true);
@@ -156,10 +158,10 @@ export function MaterialManagerPanel({
           </div>
           <div className="min-w-0">
             <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-              Kelola Materi Pembelajaran ({materials.length})
+              Langkah 1 · Materi Pembelajaran ({materials.length})
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Kelompokkan TP berdasarkan materi tanpa menggandakan ID TP nilai dan rapor.
+              Tambahkan materi terlebih dahulu, lalu buat Tujuan Pembelajaran (TP) langsung di bawah materinya agar mudah ditarik di Administrasi &amp; RPP.
             </p>
           </div>
         </div>
@@ -187,11 +189,25 @@ export function MaterialManagerPanel({
       {expanded && (
         <div className="p-4 sm:p-5 space-y-4">
           {materials.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center space-y-2">
-              <BookOpen className="w-6 h-6 mx-auto text-slate-400" />
-              <p className="text-xs text-slate-500">
-                Belum ada materi pembelajaran. Tambahkan materi seperti <strong>Teks Deskripsi</strong>, <strong>Teks Cerita Fantasi</strong>, atau topik mata pelajaran Anda agar penyusunan CP–TP–ATP lebih terstruktur.
-              </p>
+            <div className="rounded-xl border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/20 p-6 text-center space-y-3">
+              <BookOpen className="w-6 h-6 mx-auto text-indigo-500" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  Mulai dari Langkah 1: Tambahkan Materi Pembelajaran
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
+                  Contoh: <strong>Teks Deskripsi</strong>, <strong>Teks Cerita Fantasi</strong>, atau topik bab mata pelajaran Anda. Setelah materi tersimpan, Anda dapat langsung menambahkan TP yang terhubung dengannya.
+                </p>
+              </div>
+              {onSaveMaterial && (
+                <button
+                  type="button"
+                  onClick={openAdd}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shadow-sm"
+                >
+                  <Plus className="w-4 h-4" /> Tambah Materi Pertama
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -227,23 +243,32 @@ export function MaterialManagerPanel({
                       </p>
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                      {onSelectMaterialFilter ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSelectMaterialFilter(isSelected ? 'all' : mat.id)
-                          }
-                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                            isSelected
-                              ? 'bg-indigo-600 text-white'
-                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:border-indigo-400'
-                          }`}
-                        >
-                          {isSelected ? 'Menampilkan TP Ini' : 'Lihat TP'}
-                        </button>
-                      ) : (
-                        <span />
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onAddTpForMaterial && (
+                          <button
+                            type="button"
+                            onClick={() => onAddTpForMaterial(mat.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3 h-3" /> Tambah TP
+                          </button>
+                        )}
+                        {onSelectMaterialFilter && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectMaterialFilter(isSelected ? 'all' : mat.id)
+                            }
+                            className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:border-indigo-400'
+                            }`}
+                          >
+                            {isSelected ? 'Sedang Difilter' : 'Lihat TP'}
+                          </button>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1">
                         {onSaveMaterial && (
                           <button

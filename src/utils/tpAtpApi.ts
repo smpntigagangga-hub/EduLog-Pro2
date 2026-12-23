@@ -119,7 +119,7 @@ export async function runTpAtpAsyncJob<T>(
       return { ok: false, error: 'Server tidak mengembalikan ID sesi analisis AI.' };
     }
 
-    const maxWaitMs = 150_000;
+    const maxWaitMs = 240_000;
     while (Date.now() - startedAt < maxWaitMs) {
       if (signal?.aborted) {
         return { ok: false, error: 'Proses AI dibatalkan oleh pengguna.' };
