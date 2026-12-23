@@ -1434,6 +1434,10 @@ export interface SchoolBackupConfig {
   folderMap?: DriveFolderMap;
   rppFolderId?: string;
   rppFolderUrl?: string;
+  appsScriptUrl?: string;
+  appsScriptEnabled?: boolean;
+  appsScriptLastVerifiedAt?: string;
+  appsScriptAccountEmail?: string;
   schedule: BackupScheduleConfig;
   lastBackupAt?: string;
   lastBackupStatus?: HybridBackupVerificationStatus;

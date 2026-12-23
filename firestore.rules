@@ -682,7 +682,7 @@ service cloud.firestore {
 
     function isValidSchoolBackupConfig(data) {
       return data.keys().hasAll(['id', 'schoolId', 'schoolName', 'driveConnected', 'schedule', 'updatedAt', 'updatedByUid'])
-        && data.keys().hasOnly(['id', 'schoolId', 'schoolName', 'driveConnected', 'driveAccountEmail', 'driveConnectedAt', 'driveConnectedByUid', 'driveConnectedByName', 'folderMap', 'rppFolderId', 'rppFolderUrl', 'schedule', 'lastBackupAt', 'lastBackupStatus', 'lastBackupId', 'lastSyncAt', 'updatedAt', 'updatedByUid'])
+        && data.keys().hasOnly(['id', 'schoolId', 'schoolName', 'driveConnected', 'driveAccountEmail', 'driveConnectedAt', 'driveConnectedByUid', 'driveConnectedByName', 'folderMap', 'rppFolderId', 'rppFolderUrl', 'appsScriptUrl', 'appsScriptEnabled', 'appsScriptLastVerifiedAt', 'appsScriptAccountEmail', 'schedule', 'lastBackupAt', 'lastBackupStatus', 'lastBackupId', 'lastSyncAt', 'updatedAt', 'updatedByUid'])
         && isValidSchoolId(data.id)
         && isValidSchoolId(data.schoolId)
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
@@ -694,6 +694,10 @@ service cloud.firestore {
         && (!('folderMap' in data) || (data.folderMap is map && data.folderMap.size() <= 8))
         && (!('rppFolderId' in data) || (data.rppFolderId is string && data.rppFolderId.size() <= 160))
         && (!('rppFolderUrl' in data) || (data.rppFolderUrl is string && data.rppFolderUrl.size() <= 500 && data.rppFolderUrl.matches('^https://.*')))
+        && (!('appsScriptUrl' in data) || (data.appsScriptUrl is string && data.appsScriptUrl.size() <= 300 && data.appsScriptUrl.matches('^https://script\\.google\\.com/macros/s/[a-zA-Z0-9_\\-]+/exec$')))
+        && (!('appsScriptEnabled' in data) || data.appsScriptEnabled is bool)
+        && (!('appsScriptLastVerifiedAt' in data) || isValidIsoDate(data.appsScriptLastVerifiedAt))
+        && (!('appsScriptAccountEmail' in data) || (data.appsScriptAccountEmail is string && data.appsScriptAccountEmail.size() <= 254))
         && data.schedule is map && data.schedule.size() <= 20
         && (!('lastBackupAt' in data) || isValidIsoDate(data.lastBackupAt))
         && (!('lastBackupStatus' in data) || data.lastBackupStatus in ['pending', 'uploading', 'verified', 'failed', 'incomplete'])

@@ -4,13 +4,17 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  Copy,
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   FolderCheck,
   FolderPlus,
   HardDrive,
+  Link2,
   Loader2,
   Pin,
   RefreshCw,
@@ -26,6 +30,7 @@ import { getDriveTokenInfo, preloadGoogleIdentityServicesScript } from '../lib/f
 import {
   buildAppsScriptTemplate,
   checkSchoolDriveConnection,
+  clearAppsScriptSecretLocal,
   computeRetentionCandidates,
   connectSchoolDriveAccount,
   deleteDriveFile,
@@ -34,11 +39,17 @@ import {
   downloadDriveFileText,
   ensureRppModularFolder,
   getDriveFolderUrl,
+  getSavedAppsScriptSecret,
   initializeSchoolDriveFolders,
+  isValidAppsScriptUrl,
   parseAndSimulateRestore,
+  pingAppsScriptBridge,
+  runAppsScriptBackup,
   runDataIntegrityCheck,
   runGoogleDriveBackup,
+  saveAppsScriptSecretLocal,
   syncAllLessonPlansToDrive,
+  syncAllLessonPlansViaAppsScript,
   type ArchivePayload,
   type DataIntegrityReport,
 } from '../services/googleDriveBackup';
@@ -128,6 +139,14 @@ export function DataSaveView({
     updatedByUid: user.uid,
   }));
   const [driveSession, setDriveSession] = useState(() => getDriveTokenInfo());
+  const [appsScriptUrlInput, setAppsScriptUrlInput] = useState('');
+  const [appsScriptSecretInput, setAppsScriptSecretInput] = useState(() =>
+    getSavedAppsScriptSecret(schoolId),
+  );
+  const [rememberSecretLocal, setRememberSecretLocal] = useState(() =>
+    Boolean(getSavedAppsScriptSecret(schoolId)),
+  );
+  const [showAppsScriptSecret, setShowAppsScriptSecret] = useState(false);
   const [health, setHealth] = useState<HybridStorageHealth | null>(null);
   const [queueItems, setQueueItems] = useState<SyncQueueItem[]>([]);
   const [backups, setBackups] = useState<BackupManifest[]>([]);
@@ -180,6 +199,9 @@ export function DataSaveView({
           schedule: { ...DEFAULT_BACKUP_SCHEDULE, ...(remote.schedule || {}) },
         };
         setConfig(normalized);
+        if (normalized.appsScriptUrl) {
+          setAppsScriptUrlInput(normalized.appsScriptUrl);
+        }
         onBackupConfigChanged?.(normalized);
       }
     }
@@ -273,6 +295,34 @@ export function DataSaveView({
   const handleCheckConnection = async () => {
     setBusyLabel('Memeriksa koneksi Google Drive...');
     try {
+      const tokenInfo = getDriveTokenInfo();
+      if (!tokenInfo.connected && config.appsScriptEnabled && config.appsScriptUrl) {
+        const secret = appsScriptSecretInput.trim() || getSavedAppsScriptSecret(schoolId);
+        if (secret && isValidAppsScriptUrl(config.appsScriptUrl)) {
+          try {
+            const ping = await pingAppsScriptBridge(config.appsScriptUrl, secret);
+            await persistConfig({
+              ...config,
+              folderMap: ping.folderMap,
+              rppFolderId: ping.rppFolderId || config.rppFolderId,
+              rppFolderUrl: ping.rppFolderUrl || config.rppFolderUrl,
+              appsScriptLastVerifiedAt: ping.checkedAt,
+              appsScriptAccountEmail: ping.email || config.appsScriptAccountEmail,
+            });
+            notify(
+              'success',
+              `Koneksi permanen Google Apps Script aktif dan terverifikasi${ping.email ? ` (${ping.email})` : ''}!`,
+            );
+            return;
+          } catch (err) {
+            notify(
+              'error',
+              err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+            );
+            return;
+          }
+        }
+      }
       const res = await checkSchoolDriveConnection();
       setDriveSession(getDriveTokenInfo());
       if (res.ok) {
@@ -308,13 +358,113 @@ export function DataSaveView({
     }
   };
 
+  const effectiveAppsScriptUrl = (config.appsScriptUrl || '').trim();
+  const effectiveAppsScriptSecret = appsScriptSecretInput.trim() || getSavedAppsScriptSecret(schoolId);
+  const appsScriptPermanentActive = Boolean(
+    config.appsScriptEnabled &&
+      isValidAppsScriptUrl(effectiveAppsScriptUrl) &&
+      effectiveAppsScriptSecret,
+  );
+
+  const handleCopyAppsScriptCode = async () => {
+    const code = buildAppsScriptTemplate(config);
+    try {
+      await navigator.clipboard.writeText(code);
+      notify('success', 'Kode Google Apps Script disalin. Tempelkan ke Code.gs di script.google.com.');
+    } catch {
+      handleDownloadAppsScript();
+    }
+  };
+
+  const handleConnectAppsScript = async () => {
+    if (!isAdmin) return;
+    const url = appsScriptUrlInput.trim();
+    const secret = appsScriptSecretInput.trim();
+    if (!isValidAppsScriptUrl(url)) {
+      notify(
+        'error',
+        'URL Web App harus berformat https://script.google.com/macros/s/.../exec',
+      );
+      return;
+    }
+    if (!secret) {
+      notify('error', 'Masukkan Kode Rahasia (EDULOG_WEBHOOK_SECRET) yang sama dengan di Apps Script.');
+      return;
+    }
+    setBusyLabel('Memverifikasi koneksi permanen Google Apps Script...');
+    try {
+      const ping = await pingAppsScriptBridge(url, secret);
+      if (rememberSecretLocal) {
+        saveAppsScriptSecretLocal(schoolId, secret);
+      } else {
+        clearAppsScriptSecretLocal(schoolId);
+      }
+      await persistConfig({
+        ...config,
+        driveConnected: true,
+        driveAccountEmail: ping.email || config.driveAccountEmail,
+        driveConnectedAt: ping.checkedAt,
+        driveConnectedByUid: user.uid,
+        driveConnectedByName: user.fullName,
+        folderMap: ping.folderMap,
+        rppFolderId: ping.rppFolderId || config.rppFolderId,
+        rppFolderUrl: ping.rppFolderUrl || config.rppFolderUrl,
+        appsScriptUrl: url,
+        appsScriptEnabled: true,
+        appsScriptLastVerifiedAt: ping.checkedAt,
+        appsScriptAccountEmail: ping.email || config.appsScriptAccountEmail,
+      });
+      await appendHybridActivityLog({
+        id: createSafeId('hlog'),
+        timestamp: ping.checkedAt,
+        userId: user.uid,
+        userName: user.fullName,
+        schoolId,
+        module: 'Google Drive Permanen',
+        entityId: ping.folderMap.rootFolderId,
+        operationType: 'apps_script_connect',
+        storageTarget: 'google_drive',
+        status: 'success',
+        message: 'Koneksi permanen Google Apps Script Web App berhasil diverifikasi.',
+      });
+      await refreshLocalState();
+      notify(
+        'success',
+        'Koneksi permanen Google Drive (Apps Script) aktif! Anda tidak perlu hubungkan ulang saat keluar/masuk aplikasi.',
+      );
+    } catch (err) {
+      notify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal memverifikasi URL Google Apps Script.',
+      );
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleDisconnectAppsScript = async () => {
+    if (!isAdmin) return;
+    clearAppsScriptSecretLocal(schoolId);
+    setAppsScriptSecretInput('');
+    setAppsScriptUrlInput('');
+    await persistConfig({
+      ...config,
+      appsScriptEnabled: false,
+      appsScriptUrl: undefined,
+      appsScriptLastVerifiedAt: undefined,
+      appsScriptAccountEmail: undefined,
+    });
+    notify('info', 'Koneksi permanen Google Apps Script diputuskan dan kode rahasia lokal dihapus.');
+  };
+
   const handleSyncRppToDrive = async () => {
     if (!isAdmin) return;
     const tokenInfo = getDriveTokenInfo();
-    if (!tokenInfo.connected) {
+    const useAppsScript = appsScriptPermanentActive && !tokenInfo.connected;
+    if (!tokenInfo.connected && !appsScriptPermanentActive) {
       notify(
         'warning',
-        'Aktifkan koneksi Google Drive resmi sekolah terlebih dahulu sebelum menyinkronkan RPP guru.',
+        'Aktifkan koneksi permanen Google Apps Script atau Google Drive terlebih dahulu sebelum menyinkronkan RPP guru.',
       );
       return;
     }
@@ -323,24 +473,43 @@ export function DataSaveView({
       notify('info', 'Belum ada dokumen RPP/RPM yang perlu disinkronkan.');
       return;
     }
-    setBusyLabel('Menyinkronkan seluruh RPP/RPM guru ke Google Drive sekolah...');
+    setBusyLabel(
+      useAppsScript
+        ? 'Menyinkronkan seluruh RPP/RPM via Apps Script permanen...'
+        : 'Menyinkronkan seluruh RPP/RPM guru ke Google Drive sekolah...',
+    );
     try {
-      const folders = config.folderMap?.rootFolderId
-        ? config.folderMap
-        : await initializeSchoolDriveFolders(config.folderMap);
-      const result = await syncAllLessonPlansToDrive({
-        plans,
-        folderMap: folders,
-        actor: user,
-        schoolId,
-        rppFolderId: config.rppFolderId,
-        onProgress: (msg) => setBusyLabel(msg),
-      });
+      let result;
+      let nextFolders = config.folderMap;
+      if (useAppsScript) {
+        result = await syncAllLessonPlansViaAppsScript({
+          appsScriptUrl: effectiveAppsScriptUrl,
+          secret: effectiveAppsScriptSecret,
+          plans,
+          schoolId,
+          actor: user,
+          onProgress: (msg) => setBusyLabel(msg),
+        });
+        if (result.folderMap) nextFolders = result.folderMap;
+      } else {
+        const folders = config.folderMap?.rootFolderId
+          ? config.folderMap
+          : await initializeSchoolDriveFolders(config.folderMap);
+        nextFolders = folders;
+        result = await syncAllLessonPlansToDrive({
+          plans,
+          folderMap: folders,
+          actor: user,
+          schoolId,
+          rppFolderId: config.rppFolderId,
+          onProgress: (msg) => setBusyLabel(msg),
+        });
+      }
       await persistConfig({
         ...config,
-        folderMap: folders,
-        rppFolderId: result.rppFolderId,
-        rppFolderUrl: result.rppFolderUrl,
+        folderMap: nextFolders,
+        rppFolderId: result.rppFolderId || config.rppFolderId,
+        rppFolderUrl: result.rppFolderUrl || config.rppFolderUrl,
         lastSyncAt: new Date().toISOString(),
       });
       if (result.syncedPlans.length > 0 && onSyncRppMetadata) {
@@ -440,38 +609,71 @@ export function DataSaveView({
       return;
     }
     const tokenInfo = getDriveTokenInfo();
-    if (!tokenInfo.connected) {
+    const useAppsScript = appsScriptPermanentActive && !tokenInfo.connected;
+    if (!tokenInfo.connected && !appsScriptPermanentActive) {
       notify(
         'warning',
-        'Sesi Google Drive belum aktif. Hubungkan Google Drive terlebih dahulu atau gunakan tombol Unduh Arsip.',
+        'Koneksi Google Drive belum aktif. Aktifkan Google Apps Script (permanen), hubungkan Google Drive, atau gunakan tombol Unduh Arsip.',
       );
       return;
     }
-    setBusyLabel('Membuat snapshot konsisten & mengunggah ke Google Drive...');
+    setBusyLabel(
+      useAppsScript
+        ? 'Membuat snapshot & mengirim ke Drive via Apps Script permanen...'
+        : 'Membuat snapshot konsisten & mengunggah ke Google Drive...',
+    );
     try {
-      const folders = config.folderMap?.rootFolderId
-        ? config.folderMap
-        : await initializeSchoolDriveFolders(config.folderMap);
+      let manifest: BackupManifest;
+      let nextFolders = config.folderMap;
+      let nextRppFolderId = config.rppFolderId;
+      let nextRppFolderUrl = config.rppFolderUrl;
 
-      const manifest = await runGoogleDriveBackup({
-        snapshot,
-        schoolId,
-        schoolName,
-        actor: user,
-        backupType,
-        modules: config.schedule.selectedModules,
-        folderMap: folders,
-        onProgress: (msg) => setBusyLabel(msg),
-      });
+      if (useAppsScript) {
+        const res = await runAppsScriptBackup({
+          appsScriptUrl: effectiveAppsScriptUrl,
+          secret: effectiveAppsScriptSecret,
+          snapshot,
+          schoolId,
+          schoolName,
+          actor: user,
+          backupType,
+          modules: config.schedule.selectedModules,
+          onProgress: (msg) => setBusyLabel(msg),
+        });
+        manifest = res.manifest;
+        nextFolders = res.folderMap || nextFolders;
+        nextRppFolderId = res.rppFolderId || nextRppFolderId;
+        nextRppFolderUrl = res.rppFolderUrl || nextRppFolderUrl;
+      } else {
+        const folders = config.folderMap?.rootFolderId
+          ? config.folderMap
+          : await initializeSchoolDriveFolders(config.folderMap);
+        nextFolders = folders;
+        manifest = await runGoogleDriveBackup({
+          snapshot,
+          schoolId,
+          schoolName,
+          actor: user,
+          backupType,
+          modules: config.schedule.selectedModules,
+          folderMap: folders,
+          onProgress: (msg) => setBusyLabel(msg),
+        });
+      }
 
       if (mode === 'cloud') {
         await saveCloudBackupRecord(manifest);
         await persistConfig({
           ...config,
-          folderMap: folders,
+          folderMap: nextFolders,
+          rppFolderId: nextRppFolderId,
+          rppFolderUrl: nextRppFolderUrl,
           lastBackupAt: manifest.verifiedAt || manifest.createdAt,
           lastBackupStatus: manifest.verificationStatus,
           lastBackupId: manifest.backupId,
+          ...(useAppsScript
+            ? { appsScriptLastVerifiedAt: manifest.verifiedAt || manifest.createdAt }
+            : {}),
         });
       }
 
@@ -838,18 +1040,20 @@ export function DataSaveView({
             </span>
             <span
               className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                driveSession.connected
+                appsScriptPermanentActive || driveSession.connected
                   ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                   : config.driveConnected
                     ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
                     : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
               }`}
             >
-              {driveSession.connected
-                ? 'Sesi Aktif'
-                : config.driveConnected
-                  ? 'Perlu Hubung Ulang'
-                  : 'Belum Terhubung'}
+              {appsScriptPermanentActive
+                ? 'Permanen Aktif'
+                : driveSession.connected
+                  ? 'Sesi Aktif'
+                  : config.driveConnected
+                    ? 'Perlu Hubung Ulang'
+                    : 'Belum Terhubung'}
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -859,7 +1063,13 @@ export function DataSaveView({
             </strong>
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-            Akun: <strong>{driveSession.email || config.driveAccountEmail || '-'}</strong>
+            Akun:{' '}
+            <strong>
+              {driveSession.email ||
+                config.appsScriptAccountEmail ||
+                config.driveAccountEmail ||
+                (appsScriptPermanentActive ? 'Apps Script Web App' : '-')}
+            </strong>
           </p>
         </div>
       </div>
@@ -921,6 +1131,144 @@ export function DataSaveView({
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-xl">
               Dikelola oleh Administrator Sekolah
             </span>
+          )}
+        </div>
+
+        {/* Permanent Google Apps Script Web App Bridge */}
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                <Link2 className="w-4 h-4" />
+                Koneksi Permanen: Google Apps Script Web App (Direkomendasikan)
+              </div>
+              <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+                Tidak ikut terputus saat keluar aplikasi, refresh, atau ganti tab — berjalan
+                langsung di bawah izin akun Google Drive resmi sekolah.
+              </p>
+            </div>
+            {isAdmin && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAppsScriptCode()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-50 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin Kode (.gs)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadAppsScript}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh .gs
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isAdmin ? (
+            <div className="space-y-3">
+              <ol className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5 list-decimal list-inside">
+                <li>
+                  Buka <strong>script.google.com</strong> dengan akun Google Drive sekolah → buat
+                  project baru → tempel kode di atas ke <code>Code.gs</code>.
+                </li>
+                <li>
+                  Buka <strong>Project Settings → Script Properties</strong> → tambahkan property{' '}
+                  <code>EDULOG_WEBHOOK_SECRET</code> berisi kata sandi rahasia pilihan Anda.
+                </li>
+                <li>
+                  Klik <strong>Deploy → New deployment → Web app</strong> (<em>Execute as: Me</em>,{' '}
+                  <em>Who has access: Anyone</em>), lalu salin URL <code>.../exec</code> ke bawah.
+                </li>
+              </ol>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <input
+                  type="url"
+                  value={appsScriptUrlInput}
+                  onChange={(e) => setAppsScriptUrlInput(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <div className="relative">
+                  <input
+                    type={showAppsScriptSecret ? 'text' : 'password'}
+                    value={appsScriptSecretInput}
+                    onChange={(e) => setAppsScriptSecretInput(e.target.value)}
+                    placeholder="Kode Rahasia (EDULOG_WEBHOOK_SECRET)"
+                    className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAppsScriptSecret((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={showAppsScriptSecret ? 'Sembunyikan kode rahasia' : 'Lihat kode rahasia'}
+                  >
+                    {showAppsScriptSecret ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberSecretLocal}
+                    onChange={(e) => setRememberSecretLocal(e.target.checked)}
+                  />
+                  Ingat kode rahasia hanya di browser Admin ini (tidak disimpan ke Firestore)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectAppsScript()}
+                    disabled={Boolean(busyLabel)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Simpan &amp; Tes Koneksi Permanen
+                  </button>
+                  {config.appsScriptEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDisconnectAppsScript()}
+                      disabled={Boolean(busyLabel)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold cursor-pointer"
+                    >
+                      <Unplug className="w-3.5 h-3.5" />
+                      Putuskan
+                    </button>
+                  )}
+                </div>
+              </div>
+              {config.appsScriptEnabled && !effectiveAppsScriptSecret && (
+                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  URL Web App sudah tersimpan di sekolah. Masukkan kembali Kode Rahasia Anda di
+                  perangkat ini untuk mengaktifkan pengiriman backup.
+                </p>
+              )}
+              {config.appsScriptLastVerifiedAt && (
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                  Terverifikasi terakhir:{' '}
+                  <strong>{formatWitaDateTime(config.appsScriptLastVerifiedAt)}</strong>
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Status jembatan permanen:{' '}
+              <strong>
+                {config.appsScriptEnabled ? 'Sudah dikonfigurasi Admin' : 'Belum diatur Admin'}
+              </strong>
+            </p>
           )}
         </div>
 

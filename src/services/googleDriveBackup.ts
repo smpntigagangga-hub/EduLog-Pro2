@@ -804,32 +804,497 @@ export async function parseAndSimulateRestore(params: {
   };
 }
 
+const APPS_SCRIPT_URL_REGEX = /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/;
+const APPS_SCRIPT_SECRET_STORAGE_PREFIX = 'edulog_apps_script_secret_';
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  return APPS_SCRIPT_URL_REGEX.test(url.trim());
+}
+
+export function getSavedAppsScriptSecret(schoolId: string): string {
+  try {
+    return localStorage.getItem(`${APPS_SCRIPT_SECRET_STORAGE_PREFIX}${schoolId}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAppsScriptSecretLocal(schoolId: string, secret: string): void {
+  try {
+    const trimmed = secret.trim();
+    if (!trimmed) {
+      localStorage.removeItem(`${APPS_SCRIPT_SECRET_STORAGE_PREFIX}${schoolId}`);
+    } else {
+      localStorage.setItem(`${APPS_SCRIPT_SECRET_STORAGE_PREFIX}${schoolId}`, trimmed);
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function clearAppsScriptSecretLocal(schoolId: string): void {
+  try {
+    localStorage.removeItem(`${APPS_SCRIPT_SECRET_STORAGE_PREFIX}${schoolId}`);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+async function postToAppsScript(
+  url: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const cleanUrl = url.trim();
+  if (!isValidAppsScriptUrl(cleanUrl)) {
+    throw new Error(
+      'URL Web App Google Apps Script tidak valid. Harus berformat https://script.google.com/macros/s/.../exec',
+    );
+  }
+  const res = await fetch(cleanUrl, {
+    method: 'POST',
+    // Use text/plain to keep this a simple CORS request (no OPTIONS preflight rejected by Apps Script)
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    redirect: 'follow',
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error(
+      'Respons Google Apps Script bukan JSON valid. Pastikan Deployment disetel sebagai "Web app", Execute as "Me", dan Who has access "Anyone".',
+    );
+  }
+  if (!res.ok || parsed.ok !== true) {
+    throw new Error(
+      String(parsed.error || `Google Apps Script mengembalikan status gagal (HTTP ${res.status}).`),
+    );
+  }
+  return parsed;
+}
+
+export interface AppsScriptPingResult {
+  ok: true;
+  email: string;
+  folderMap: DriveFolderMap;
+  rppFolderId: string;
+  rppFolderUrl: string;
+  checkedAt: string;
+}
+
+export async function pingAppsScriptBridge(
+  url: string,
+  secret: string,
+): Promise<AppsScriptPingResult> {
+  if (!secret.trim()) {
+    throw new Error('Kode rahasia (EDULOG_WEBHOOK_SECRET) wajib diisi.');
+  }
+  const data = await postToAppsScript(url, {
+    action: 'ping',
+    secret: secret.trim(),
+  });
+  const folderMap = data.folderMap as DriveFolderMap | undefined;
+  if (!folderMap?.rootFolderId) {
+    throw new Error('Google Apps Script tidak mengembalikan ID folder pusat EduLog Pro.');
+  }
+  return {
+    ok: true,
+    email: String(data.email || ''),
+    folderMap,
+    rppFolderId: String(data.rppFolderId || ''),
+    rppFolderUrl: String(data.rppFolderUrl || ''),
+    checkedAt: String(data.checkedAt || new Date().toISOString()),
+  };
+}
+
+export async function runAppsScriptBackup(params: {
+  appsScriptUrl: string;
+  secret: string;
+  snapshot: AppDataSnapshot;
+  schoolId: string;
+  schoolName: string;
+  actor: UserProfile;
+  backupType: HybridBackupType;
+  modules: HybridModuleKey[];
+  onProgress?: (step: string) => void;
+}): Promise<{
+  manifest: BackupManifest;
+  folderMap: DriveFolderMap;
+  rppFolderId: string;
+  rppFolderUrl: string;
+  accountEmail: string;
+}> {
+  params.onProgress?.('Membentuk snapshot konsisten dan menghitung checksum SHA-256...');
+  const { dataJson, manifest } = await buildConsistentArchiveSnapshot(params);
+  const targetFolderName = getBackupSubfolderForType(params.backupType);
+  const stamp = manifest.createdAt.replace(/[:.]/g, '-').slice(0, 19);
+  const dataFileName = `edulog_${params.schoolId}_${params.backupType}_${stamp}_${manifest.backupId}.json`;
+  const manifestFileName = `manifest_${manifest.backupId}.json`;
+
+  const uploadingManifest: BackupManifest = {
+    ...manifest,
+    verificationStatus: 'uploading',
+    storageLocation: 'google_drive',
+  };
+  await saveLocalBackupRecord(uploadingManifest);
+
+  try {
+    params.onProgress?.(`Mengirim arsip ke Google Drive via Apps Script (${targetFolderName})...`);
+    const resp = await postToAppsScript(params.appsScriptUrl, {
+      action: 'backup',
+      secret: params.secret.trim(),
+      backupType: params.backupType,
+      targetFolderName,
+      dataFileName,
+      manifestFileName,
+      dataJson,
+      expectedChecksum: manifest.checksumSha256,
+      manifest: {
+        ...uploadingManifest,
+        verificationStatus: 'verified',
+        verifiedAt: new Date().toISOString(),
+      },
+      actorName: params.actor.fullName,
+      schoolId: params.schoolId,
+    });
+
+    const verifiedChecksum = String(resp.verifiedChecksum || '').toLowerCase();
+    if (verifiedChecksum && verifiedChecksum !== manifest.checksumSha256.toLowerCase()) {
+      throw new Error(
+        'Checksum SHA-256 dari Google Apps Script tidak cocok dengan snapshot asli.',
+      );
+    }
+
+    const folderMap = resp.folderMap as DriveFolderMap;
+    const verifiedManifest: BackupManifest = {
+      ...uploadingManifest,
+      fileSizeBytes: Number(resp.fileSizeBytes) || manifest.fileSizeBytes,
+      driveFolderId: String(resp.targetFolderId || folderMap?.rootFolderId || ''),
+      driveFileId: String(resp.driveFileId || ''),
+      driveFileName: String(resp.driveFileName || dataFileName),
+      manifestFileId: String(resp.manifestFileId || ''),
+      verificationStatus: 'verified',
+      verificationMessage:
+        'Tersimpan & terverifikasi SHA-256 melalui Google Apps Script Web App (koneksi permanen).',
+      verifiedAt: String(resp.verifiedAt || new Date().toISOString()),
+    };
+
+    await saveLocalBackupRecord(verifiedManifest);
+    await appendHybridActivityLog({
+      id: createSafeId('hlog'),
+      timestamp: new Date().toISOString(),
+      userId: params.actor.uid,
+      userName: params.actor.fullName,
+      schoolId: params.schoolId,
+      module: 'Backup Sekolah',
+      entityId: verifiedManifest.backupId,
+      operationType: `backup_${params.backupType}_apps_script`,
+      storageTarget: 'google_drive',
+      status: 'success',
+      message: `Backup ${params.backupType} (${verifiedManifest.totalDocuments} dokumen) berhasil via Apps Script permanen.`,
+    });
+
+    return {
+      manifest: verifiedManifest,
+      folderMap,
+      rppFolderId: String(resp.rppFolderId || ''),
+      rppFolderUrl: String(resp.rppFolderUrl || ''),
+      accountEmail: String(resp.email || ''),
+    };
+  } catch (error) {
+    const failedManifest: BackupManifest = {
+      ...uploadingManifest,
+      verificationStatus: 'failed',
+      verificationMessage:
+        error instanceof Error ? error.message : 'Gagal mengirim backup via Apps Script.',
+    };
+    await saveLocalBackupRecord(failedManifest);
+    throw error;
+  }
+}
+
+export async function syncAllLessonPlansViaAppsScript(params: {
+  appsScriptUrl: string;
+  secret: string;
+  plans: LessonPlan[];
+  schoolId: string;
+  actor: UserProfile;
+  onProgress?: (msg: string) => void;
+}): Promise<{
+  syncedCount: number;
+  failedCount: number;
+  rppFolderId: string;
+  rppFolderUrl: string;
+  folderMap?: DriveFolderMap;
+  syncedPlans: LessonPlan[];
+}> {
+  let syncedCount = 0;
+  let failedCount = 0;
+  let rppFolderId = '';
+  let rppFolderUrl = '';
+  let folderMap: DriveFolderMap | undefined;
+  const syncedPlans: LessonPlan[] = [];
+
+  for (let i = 0; i < params.plans.length; i += 1) {
+    const plan = params.plans[i];
+    params.onProgress?.(
+      `Menyinkronkan RPP ${i + 1}/${params.plans.length}: ${plan.title || plan.id}...`,
+    );
+    try {
+      const safeName = `${plan.subject || 'RPP'}_${plan.className || 'Kelas'}_${plan.id}`
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .slice(0, 80);
+      const resp = await postToAppsScript(params.appsScriptUrl, {
+        action: 'sync_rpp',
+        secret: params.secret.trim(),
+        fileName: `rpp_${safeName}.json`,
+        existingFileId: plan.driveFileId || '',
+        contentJson: JSON.stringify(plan, null, 2),
+      });
+      rppFolderId = String(resp.rppFolderId || rppFolderId);
+      rppFolderUrl = String(resp.rppFolderUrl || rppFolderUrl);
+      if (resp.folderMap) folderMap = resp.folderMap as DriveFolderMap;
+      syncedPlans.push({
+        ...plan,
+        driveFileId: String(resp.driveFileId || plan.driveFileId || ''),
+        driveFolderId: rppFolderId || plan.driveFolderId,
+        driveWebViewLink: String(resp.driveFileUrl || plan.driveWebViewLink || ''),
+        driveSyncedAt: new Date().toISOString(),
+        driveSyncStatus: 'synced',
+        storageMode: 'google_drive',
+        driveSyncError: undefined,
+      });
+      syncedCount += 1;
+    } catch {
+      failedCount += 1;
+    }
+  }
+
+  return { syncedCount, failedCount, rppFolderId, rppFolderUrl, folderMap, syncedPlans };
+}
+
 /**
- * Generates an optional Google Apps Script template so the school Admin can run
- * unattended daily/weekly/monthly Drive archival & reminders outside open browser tabs.
+ * Generates a complete Google Apps Script Web App bridge (`Code.gs`) so the school's
+ * Google Drive stays permanently connected without expiring browser OAuth popups.
  */
 export function buildAppsScriptTemplate(config: SchoolBackupConfig): string {
   return `/**
- * EduLog Pro — Template Scheduler Backup (Zona Waktu: ${config.schedule.timezone})
+ * EduLog Pro — Jembatan Permanen Google Drive (Apps Script Web App)
  * Folder Pusat: ${SCHOOL_DRIVE_ROOT_FOLDER}
+ * Zona Waktu: ${config.schedule.timezone}
  *
- * Catatan Keamanan:
- * - Tempelkan di https://script.google.com menggunakan akun Google resmi sekolah.
- * - Jangan menuliskan password, API key, atau client secret langsung di kode;
- *   gunakan Project Settings → Script Properties bila menghubungkan API eksternal.
+ * CARA PASANG (1x saja di akun Google Drive resmi sekolah):
+ * 1. Buka https://script.google.com → New project → ganti isi Code.gs dengan kode ini.
+ * 2. Buka Project Settings (ikon gerigi) → Script Properties → Add script property:
+ *    - Property : EDULOG_WEBHOOK_SECRET
+ *    - Value    : (buat kata sandi acak yang panjang, contoh: EduLog#2026!Rahasia)
+ * 3. Klik Deploy → New deployment → pilih jenis "Web app":
+ *    - Execute as     : Me (akun Drive sekolah Anda)
+ *    - Who has access : Anyone
+ *    → Klik Deploy → izinkan akses Google Drive → salin URL Web App (.../exec).
+ * 4. Tempel URL Web App dan nilai EDULOG_WEBHOOK_SECRET di menu Simpan Data EduLog Pro.
+ *
+ * Keamanan:
+ * - Kode rahasia TIDAK disimpan di kode ini maupun di Firestore.
+ * - Setiap permintaan wajib menyertakan secret yang cocok dengan Script Properties.
  */
+
+var ROOT_FOLDER_NAME = '${SCHOOL_DRIVE_ROOT_FOLDER}';
+var SUBFOLDERS = ${JSON.stringify([...SCHOOL_DRIVE_SUBFOLDERS])};
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getOrCreateChildFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  if (it.hasNext()) return it.next();
+  return parent.createFolder(name);
+}
+
+function ensureSchoolFolders_() {
+  var rootIt = DriveApp.getFoldersByName(ROOT_FOLDER_NAME);
+  var root = rootIt.hasNext() ? rootIt.next() : DriveApp.createFolder(ROOT_FOLDER_NAME);
+  var subfolders = {};
+  for (var i = 0; i < SUBFOLDERS.length; i++) {
+    var sfName = SUBFOLDERS[i];
+    subfolders[sfName] = getOrCreateChildFolder_(root, sfName).getId();
+  }
+  var adminFolder = DriveApp.getFolderById(subfolders['03_ADMINISTRASI_GURU']);
+  var rppFolder = getOrCreateChildFolder_(adminFolder, 'RPP_MODULAR');
+  return {
+    folderMap: {
+      rootFolderId: root.getId(),
+      rootFolderName: ROOT_FOLDER_NAME,
+      subfolders: subfolders,
+      initializedAt: new Date().toISOString()
+    },
+    rppFolderId: rppFolder.getId(),
+    rppFolderUrl: 'https://drive.google.com/drive/folders/' + rppFolder.getId(),
+    email: Session.getActiveUser().getEmail() || ''
+  };
+}
+
+function computeSha256Hex_(text) {
+  var bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    text,
+    Utilities.Charset.UTF_8
+  );
+  return bytes.map(function (b) {
+    var v = (b < 0 ? b + 256 : b).toString(16);
+    return v.length === 1 ? '0' + v : v;
+  }).join('');
+}
+
+function doGet() {
+  return jsonResponse_({
+    ok: true,
+    service: 'EduLog Pro Drive Bridge',
+    time: new Date().toISOString()
+  });
+}
+
+function doPost(e) {
+  try {
+    var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var body = JSON.parse(raw);
+    var savedSecret = PropertiesService.getScriptProperties().getProperty('EDULOG_WEBHOOK_SECRET');
+
+    if (!savedSecret) {
+      return jsonResponse_({
+        ok: false,
+        error: 'Script Property EDULOG_WEBHOOK_SECRET belum diatur di Project Settings Apps Script.'
+      });
+    }
+    if (!body.secret || String(body.secret) !== String(savedSecret)) {
+      return jsonResponse_({
+        ok: false,
+        error: 'Kode rahasia (EDULOG_WEBHOOK_SECRET) tidak cocok.'
+      });
+    }
+
+    var action = String(body.action || '');
+    var ctx = ensureSchoolFolders_();
+
+    if (action === 'ping') {
+      return jsonResponse_({
+        ok: true,
+        email: ctx.email,
+        folderMap: ctx.folderMap,
+        rppFolderId: ctx.rppFolderId,
+        rppFolderUrl: ctx.rppFolderUrl,
+        checkedAt: new Date().toISOString()
+      });
+    }
+
+    if (action === 'backup') {
+      var targetName = String(body.targetFolderName || '06_BACKUP_HARIAN');
+      var targetFolderId = ctx.folderMap.subfolders[targetName] || ctx.folderMap.rootFolderId;
+      var targetFolder = DriveApp.getFolderById(targetFolderId);
+      var dataJson = String(body.dataJson || '{}');
+      var dataFileName = String(body.dataFileName || ('edulog_backup_' + Date.now() + '.json'));
+      var dataFile = targetFolder.createFile(dataFileName, dataJson, MimeType.PLAIN_TEXT);
+
+      // Recompute SHA-256 on the data field read back from Drive file
+      var backText = dataFile.getBlob().getDataAsString('UTF-8');
+      var parsedBack = JSON.parse(backText);
+      var verifiedChecksum = computeSha256Hex_(JSON.stringify(parsedBack.data || {}));
+
+      var manifestFolderId = ctx.folderMap.subfolders['00_SYSTEM'] || ctx.folderMap.rootFolderId;
+      var manifestFolder = DriveApp.getFolderById(manifestFolderId);
+      var manifestObj = body.manifest || {};
+      manifestObj.driveFileId = dataFile.getId();
+      manifestObj.driveFileName = dataFile.getName();
+      manifestObj.fileSizeBytes = dataFile.getSize();
+      manifestObj.verifiedAt = new Date().toISOString();
+      var manifestFile = manifestFolder.createFile(
+        String(body.manifestFileName || ('manifest_' + Date.now() + '.json')),
+        JSON.stringify(manifestObj, null, 2),
+        MimeType.PLAIN_TEXT
+      );
+
+      var logFolderId = ctx.folderMap.subfolders['09_LOG_SINKRONISASI'];
+      if (logFolderId) {
+        DriveApp.getFolderById(logFolderId).createFile(
+          'log_' + (manifestObj.backupId || Date.now()) + '.json',
+          JSON.stringify({
+            event: 'backup_verified_apps_script',
+            backupId: manifestObj.backupId,
+            schoolId: body.schoolId,
+            backupType: body.backupType,
+            checksumSha256: verifiedChecksum,
+            createdBy: body.actorName,
+            verifiedAt: manifestObj.verifiedAt,
+            dataFileId: dataFile.getId()
+          }, null, 2),
+          MimeType.PLAIN_TEXT
+        );
+      }
+
+      return jsonResponse_({
+        ok: true,
+        email: ctx.email,
+        folderMap: ctx.folderMap,
+        rppFolderId: ctx.rppFolderId,
+        rppFolderUrl: ctx.rppFolderUrl,
+        targetFolderId: targetFolderId,
+        driveFileId: dataFile.getId(),
+        driveFileName: dataFile.getName(),
+        fileSizeBytes: dataFile.getSize(),
+        manifestFileId: manifestFile.getId(),
+        verifiedChecksum: verifiedChecksum,
+        verifiedAt: manifestObj.verifiedAt
+      });
+    }
+
+    if (action === 'sync_rpp') {
+      var rppFolder = DriveApp.getFolderById(ctx.rppFolderId);
+      var fileName = String(body.fileName || ('rpp_' + Date.now() + '.json'));
+      var contentJson = String(body.contentJson || '{}');
+      var file = null;
+      if (body.existingFileId) {
+        try {
+          var existing = DriveApp.getFileById(String(body.existingFileId));
+          existing.setName(fileName);
+          existing.setContent(contentJson);
+          file = existing;
+        } catch (ignoreErr) {
+          file = null;
+        }
+      }
+      if (!file) {
+        file = rppFolder.createFile(fileName, contentJson, MimeType.PLAIN_TEXT);
+      }
+      return jsonResponse_({
+        ok: true,
+        driveFileId: file.getId(),
+        driveFileUrl: file.getUrl(),
+        rppFolderId: ctx.rppFolderId,
+        rppFolderUrl: ctx.rppFolderUrl,
+        folderMap: ctx.folderMap
+      });
+    }
+
+    return jsonResponse_({ ok: false, error: 'Aksi tidak dikenal: ' + action });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+// Opsional: pasang Time-driven Trigger harian untuk pengingat backup di menu Triggers Apps Script
 function jalankanPengingatBackupEduLog() {
-  var folderId = '${config.folderMap?.rootFolderId || 'ISI_ROOT_FOLDER_ID'}';
-  var emailAdmin = '${config.driveAccountEmail || 'ISI_EMAIL_ADMIN_SEKOLAH'}';
-  var folder = DriveApp.getFolderById(folderId);
-  var nama = folder.getName();
-  Logger.log('Folder terverifikasi: ' + nama + ' (' + Utilities.formatDate(new Date(), '${SCHOOL_BACKUP_TIMEZONE}', 'yyyy-MM-dd HH:mm') + ' WITA)');
-  // Tambahkan webhook atau trigger ekspor terjadwal sesuai kebutuhan sekolah.
+  var emailAdmin = '${config.driveAccountEmail || config.appsScriptAccountEmail || 'ISI_EMAIL_ADMIN_SEKOLAH'}';
+  var ctx = ensureSchoolFolders_();
+  Logger.log('Folder terverifikasi: ' + ctx.folderMap.rootFolderName + ' (' + Utilities.formatDate(new Date(), '${SCHOOL_BACKUP_TIMEZONE}', 'yyyy-MM-dd HH:mm') + ' WITA)');
   if (emailAdmin && emailAdmin.indexOf('@') > 0) {
     MailApp.sendEmail({
       to: emailAdmin,
-      subject: '[EduLog Pro] Pengingat Backup Sekolah — ' + nama,
-      body: 'Pengingat jadwal backup otomatis (' + '${config.schedule.dailyTimeWita}' + ' WITA). Pastikan backup terbaru telah terverifikasi di menu Simpan Data.'
+      subject: '[EduLog Pro] Pengingat Backup Sekolah — ' + ctx.folderMap.rootFolderName,
+      body: 'Pengingat jadwal backup otomatis (${config.schedule.dailyTimeWita} WITA). Buka menu Simpan Data di EduLog Pro untuk menjalankan backup.'
     });
   }
 }
