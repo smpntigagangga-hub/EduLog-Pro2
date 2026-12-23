@@ -1063,7 +1063,6 @@ export async function syncAllLessonPlansViaAppsScript(params: {
         driveSyncedAt: new Date().toISOString(),
         driveSyncStatus: 'synced',
         storageMode: 'google_drive',
-        driveSyncError: undefined,
       });
       syncedCount += 1;
     } catch {
