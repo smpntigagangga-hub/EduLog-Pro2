@@ -60,6 +60,7 @@ interface AdminViewProps {
   initialSection?: 'teachers' | 'master' | 'settings' | 'logs' | 'storage';
   onUpdateTeacherStatus: (uid: string, status: AccountStatus) => Promise<void>;
   onUpdateTeacherRole: (uid: string, role: UserRole) => Promise<void>;
+  onDeleteTeacher?: (user: UserProfile) => void | Promise<void>;
   onUpdateBkAssignedClasses?: (uid: string, classNames: string[]) => Promise<void>;
   onSaveGlobalSettings: (settings: GlobalSettings) => Promise<void>;
   heroSlides: HeroSlide[];
@@ -88,6 +89,7 @@ export function AdminView({
   initialSection = 'teachers',
   onUpdateTeacherStatus,
   onUpdateTeacherRole,
+  onDeleteTeacher,
   onUpdateBkAssignedClasses,
   onSaveGlobalSettings,
   heroSlides,
@@ -937,9 +939,18 @@ export function AdminView({
                           {u.status === 'active' && u.uid !== currentUser.uid && (
                             <button
                               onClick={() => onUpdateTeacherStatus(u.uid, 'suspended')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-xs font-semibold cursor-pointer"
                             >
                               <Ban className="w-3.5 h-3.5" /> Suspend
+                            </button>
+                          )}
+                          {onDeleteTeacher && u.uid !== currentUser.uid && (
+                            <button
+                              onClick={() => onDeleteTeacher(u)}
+                              title={`Hapus akun ${u.fullName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Hapus
                             </button>
                           )}
                         </div>

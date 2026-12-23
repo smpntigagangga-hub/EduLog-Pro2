@@ -478,3 +478,30 @@ export async function getSyncMeta<T = unknown>(key: string): Promise<T | null> {
   );
   return record ? record.value : null;
 }
+
+export async function clearLocalUserDraftsAndQueue(userId: string): Promise<void> {
+  if (!isIdbAvailable() || !userId) return;
+  try {
+    const [drafts, queue] = await Promise.all([
+      runTx<LocalDraftRecord[]>(STORE_DRAFTS, 'readonly', (store) => store.getAll()),
+      runTx<SyncQueueItem[]>(STORE_QUEUE, 'readonly', (store) => store.getAll()),
+    ]);
+    const db = await openHybridDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_DRAFTS, STORE_QUEUE], 'readwrite');
+      const draftStore = tx.objectStore(STORE_DRAFTS);
+      const queueStore = tx.objectStore(STORE_QUEUE);
+      (drafts || []).forEach((d) => {
+        if (d.userId === userId) draftStore.delete(d.draftKey);
+      });
+      (queue || []).forEach((q) => {
+        if (q.userId === userId) queueStore.delete(q.operationId);
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    notifyChange();
+  } catch {
+    // non-fatal cleanup error
+  }
+}

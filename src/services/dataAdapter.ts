@@ -702,6 +702,129 @@ export async function cloudDeleteDoc(colName: string, id: string): Promise<void>
   }
 }
 
+export function clearLegacyDrafts(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(DRAFT_PREFIX)) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+export function stripUserDataFromSnapshot(
+  prev: AppDataSnapshot,
+  uid: string,
+  options?: { removeUserProfile?: boolean; removeBkCases?: boolean },
+): AppDataSnapshot {
+  return {
+    ...prev,
+    users: options?.removeUserProfile
+      ? prev.users.filter((u) => u.uid !== uid)
+      : prev.users,
+    classes: prev.classes.filter((c) => c.ownerId !== uid),
+    students: prev.students.filter((s) => s.ownerId !== uid),
+    learningObjectives: prev.learningObjectives.filter((tp) => tp.ownerId !== uid),
+    learningMaterials: (prev.learningMaterials || []).filter((m) => m.ownerId !== uid),
+    attendance: prev.attendance.filter((a) => a.ownerId !== uid),
+    grades: prev.grades.filter((g) => g.ownerId !== uid),
+    journals: prev.journals.filter((j) => j.ownerId !== uid),
+    bkCases: options?.removeBkCases
+      ? (prev.bkCases || []).filter((b) => b.counselorUid !== uid)
+      : prev.bkCases,
+    teacherCalendarEvents: (prev.teacherCalendarEvents || []).filter((e) => e.ownerId !== uid),
+    effectiveWeeks: (prev.effectiveWeeks || []).filter((w) => w.ownerId !== uid),
+    curriculumPlans: (prev.curriculumPlans || []).filter((p) => p.ownerId !== uid),
+    tpAtpMappings: (prev.tpAtpMappings || []).filter((m) => m.ownerId !== uid),
+    lessonPlans: (prev.lessonPlans || []).filter((p) => p.ownerId !== uid),
+    teachingSchedules: (prev.teachingSchedules || []).filter(
+      (s) => s.isOfficial === true || s.ownerId !== uid,
+    ),
+    documentTemplates: (prev.documentTemplates || []).filter((t) => t.ownerId !== uid),
+    adminArchives: (prev.adminArchives || []).filter((a) => a.ownerId !== uid),
+  };
+}
+
+const TEACHER_OWNED_COLLECTIONS: ReadonlyArray<{
+  col: string;
+  label: string;
+  onlyNonOfficial?: boolean;
+}> = [
+  { col: 'grades', label: 'Nilai' },
+  { col: 'attendance', label: 'Kehadiran' },
+  { col: 'journals', label: 'Jurnal & Refleksi' },
+  { col: 'learningObjectives', label: 'Tujuan Pembelajaran (TP)' },
+  { col: 'learningMaterials', label: 'Materi Pembelajaran' },
+  { col: 'students', label: 'Siswa' },
+  { col: 'teacherCalendarEvents', label: 'Kalender Pribadi' },
+  { col: 'effectiveWeeks', label: 'Minggu Efektif' },
+  { col: 'curriculumPlans', label: 'CP/TP/ATP' },
+  { col: 'tpAtpMappings', label: 'Pemetaan TP-ATP' },
+  { col: 'lessonPlans', label: 'RPP / Modul Ajar' },
+  { col: 'teachingSchedules', label: 'Jadwal Mengajar Pribadi', onlyNonOfficial: true },
+  { col: 'documentTemplates', label: 'Template Dokumen' },
+  { col: 'adminArchives', label: 'Arsip Dokumen' },
+  { col: 'classes', label: 'Kelas' },
+];
+
+async function deleteCollectionByField(
+  colName: string,
+  field: string,
+  value: string,
+  filterFn?: (data: Record<string, unknown>) => boolean,
+): Promise<number> {
+  let totalDeleted = 0;
+  for (let round = 0; round < 20; round += 1) {
+    const q = query(collection(db, colName), where(field, '==', value), limit(250));
+    const snap = await getDocs(q);
+    if (snap.empty) break;
+    const targets = filterFn
+      ? snap.docs.filter((d) => filterFn(d.data() as Record<string, unknown>))
+      : snap.docs;
+    if (targets.length === 0) break;
+    await Promise.all(
+      targets.map(async (d) => {
+        try {
+          await deleteDoc(d.ref);
+          totalDeleted += 1;
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `${colName}/${d.id}`);
+        }
+      }),
+    );
+    if (targets.length < 250) break;
+  }
+  return totalDeleted;
+}
+
+export async function deleteCloudDocsOwnedBy(
+  uid: string,
+  onProgress?: (label: string, totalDeleted: number) => void,
+): Promise<number> {
+  let totalDeleted = 0;
+  for (const item of TEACHER_OWNED_COLLECTIONS) {
+    const deleted = await deleteCollectionByField(
+      item.col,
+      'ownerId',
+      uid,
+      item.onlyNonOfficial ? (data) => data.isOfficial === false : undefined,
+    );
+    totalDeleted += deleted;
+    if (onProgress) onProgress(item.label, totalDeleted);
+  }
+  return totalDeleted;
+}
+
+export async function deleteCloudUserAndData(uid: string): Promise<{ deletedDocs: number }> {
+  const teacherDocs = await deleteCloudDocsOwnedBy(uid);
+  const bkDocs = await deleteCollectionByField('bkCases', 'counselorUid', uid);
+  await cloudDeleteDoc('users', uid);
+  return { deletedDocs: teacherDocs + bkDocs + 1 };
+}
+
 export async function appendCloudAuditLog(
   actor: UserProfile,
   action: string,

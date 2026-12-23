@@ -14,8 +14,11 @@ import {
 import {
   appendCloudAuditLog,
   buildDefaultUserProfile,
+  clearLegacyDrafts,
   cloudDeleteDoc,
   cloudPutDoc,
+  deleteCloudDocsOwnedBy,
+  deleteCloudUserAndData,
   fetchCloudBackupConfig,
   fetchCloudDocRaw,
   fetchCloudGlobalSettings,
@@ -37,6 +40,7 @@ import {
   savePublicHeroSlides,
   seedCloudMasterData,
   seedCloudWorkspaceForTeacher,
+  stripUserDataFromSnapshot,
   updateCloudUserProfile,
   upsertCloudUserProfile,
 } from './services/dataAdapter';
@@ -54,6 +58,7 @@ import { AdministrasiGuruHub } from './components/administrasi/AdministrasiGuruH
 import { AdminView } from './components/AdminView';
 import { BkView, type BkAttendanceRow } from './components/BkView';
 import { HybridSummaryView } from './components/HybridSummaryView';
+import { ResetDataView } from './components/ResetDataView';
 import { F4PrintModal } from './components/F4PrintModal';
 import { ConfirmModal, ToastContainer, type ToastItem, type ToastType } from './components/Toast';
 import { mapExtractedToLegacyEvent } from './utils/calendarAnalyzerEngine';
@@ -69,6 +74,7 @@ import {
 import { appendCloudSyncLog } from './services/dataAdapter';
 import {
   appendHybridActivityLog,
+  clearLocalUserDraftsAndQueue,
   migrateLegacyLocalStorageDrafts,
   saveLocalBackupRecord,
 } from './services/localHybridDb';
@@ -1341,6 +1347,97 @@ function EduLogApp() {
       if (currentUser) addLocalAudit(currentUser, 'UPDATE_ROLE', uid, `Role diubah menjadi ${role}.`);
     }
     notify('success', `Role akun berhasil diperbarui ke ${role}.`);
+  };
+
+  const handleDeleteTeacher = (target: UserProfile) => {
+    if (!currentUser || target.uid === currentUser.uid) {
+      notify('warning', 'Akun Admin yang sedang digunakan tidak dapat dihapus.');
+      return;
+    }
+    setConfirmState({
+      open: true,
+      title: `Hapus Akun ${target.fullName}?`,
+      description: `Akun "${target.email}" beserta seluruh data kelas, siswa, absensi, nilai, jurnal, administrasi, dan catatan BK terkait akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.`,
+      danger: true,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          if (mode === 'cloud') {
+            await deleteCloudUserAndData(target.uid);
+            setSnapshot((prev) =>
+              stripUserDataFromSnapshot(prev, target.uid, {
+                removeUserProfile: true,
+                removeBkCases: true,
+              }),
+            );
+            await appendCloudAuditLog(
+              currentUser,
+              'DELETE_USER',
+              target.uid,
+              `Akun ${target.fullName} (${target.email}) dan data terkait dihapus.`,
+            );
+          } else {
+            updateLocal((prev) =>
+              stripUserDataFromSnapshot(prev, target.uid, {
+                removeUserProfile: true,
+                removeBkCases: true,
+              }),
+            );
+            addLocalAudit(
+              currentUser,
+              'DELETE_USER',
+              target.uid,
+              `Akun ${target.fullName} (${target.email}) dihapus.`,
+            );
+          }
+          notify('success', `Akun ${target.fullName} berhasil dihapus.`);
+        } catch (err) {
+          console.error('Delete user error:', err);
+          notify(
+            'error',
+            formatSaveErrorMessage(err, `Gagal menghapus akun ${target.fullName}.`),
+          );
+        }
+      },
+    });
+  };
+
+  const handleResetTeacherData = async (
+    onProgress?: (label: string, deleted: number) => void,
+  ) => {
+    if (!currentUser) return;
+    try {
+      if (mode === 'cloud') {
+        await deleteCloudDocsOwnedBy(currentUser.uid, onProgress);
+        setSnapshot((prev) => stripUserDataFromSnapshot(prev, currentUser.uid));
+        await appendCloudAuditLog(
+          currentUser,
+          'RESET_TEACHER_DATA',
+          currentUser.uid,
+          `Seluruh data isian guru ${currentUser.fullName} direset ke kondisi awal.`,
+        );
+      } else {
+        updateLocal((prev) => stripUserDataFromSnapshot(prev, currentUser.uid));
+        addLocalAudit(
+          currentUser,
+          'RESET_TEACHER_DATA',
+          currentUser.uid,
+          `Seluruh data isian guru ${currentUser.fullName} direset ke kondisi awal.`,
+        );
+      }
+      await clearLocalUserDraftsAndQueue(currentUser.uid);
+      clearLegacyDrafts();
+      setSelectedClassId('');
+      setActiveTab('dashboard');
+      notify('success', 'Seluruh data Anda berhasil direset. Aplikasi kembali bersih seperti awal.');
+    } catch (err) {
+      console.error('Reset teacher data error:', err);
+      notify(
+        'error',
+        formatSaveErrorMessage(err, 'Gagal mereset seluruh data. Periksa koneksi lalu coba lagi.'),
+      );
+      throw err;
+    }
   };
 
   const handleUpdateBkAssignedClasses = async (uid: string, classNames: string[]) => {
@@ -3003,6 +3100,16 @@ function EduLogApp() {
           />
         )}
 
+        {activeTab === 'reset_data' && currentUser.role !== 'bk' && (
+          <ResetDataView
+            user={currentUser}
+            mode={mode === 'cloud' ? 'cloud' : 'demo'}
+            online={online}
+            snapshot={snapshot}
+            onResetTeacherData={handleResetTeacherData}
+          />
+        )}
+
         {activeTab === 'bk' && (currentUser.role === 'bk' || currentUser.role === 'admin') && (
           <BkView
             user={currentUser}
@@ -3036,6 +3143,7 @@ function EduLogApp() {
             initialSection={adminInitialSection}
             onUpdateTeacherStatus={handleUpdateTeacherStatus}
             onUpdateTeacherRole={handleUpdateTeacherRole}
+            onDeleteTeacher={handleDeleteTeacher}
             onUpdateBkAssignedClasses={handleUpdateBkAssignedClasses}
             onSaveGlobalSettings={handleSaveGlobalSettings}
             heroSlides={heroSlides}
