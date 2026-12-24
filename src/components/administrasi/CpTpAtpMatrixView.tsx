@@ -113,6 +113,22 @@ function normalizeDocForMatrix(doc: TpAtpMappingDoc): TpAtpMappingDoc {
   };
 }
 
+function getClaimedTpIdsBeforeRow(
+  allRows: CpTpAtpMatrixRow[],
+  targetRowId: string,
+  allTps: LearningObjective[],
+): Set<string> {
+  const claimed = new Set<string>();
+  for (const r of allRows) {
+    if (r.id === targetRowId) break;
+    const active = getActiveTpsForMatrixRow(r, allTps).filter((tp) => !claimed.has(tp.id));
+    for (const tp of active) {
+      claimed.add(tp.id);
+    }
+  }
+  return claimed;
+}
+
 export function CpTpAtpMatrixView({
   user,
   activeClass,
@@ -342,10 +358,13 @@ export function CpTpAtpMatrixView({
 
     const nextIds = [...currentRow.materialIds, materialId];
     const nextNames = nextIds.map((id) => materialMap.get(id)?.name || '').filter(Boolean);
+    const claimedBefore = getClaimedTpIdsBeforeRow(doc.matrixRows || [], rowId, tps);
     const activeIds = getActiveTpsForMatrixRow(
       { materialIds: nextIds, excludedTpIds: currentRow.excludedTpIds },
       tps,
-    ).map((tp) => tp.id);
+    )
+      .filter((tp) => !claimedBefore.has(tp.id))
+      .map((tp) => tp.id);
 
     const updatedRow: CpTpAtpMatrixRow = {
       ...currentRow,
@@ -359,8 +378,9 @@ export function CpTpAtpMatrixView({
 
     updateRow(rowId, () => updatedRow);
 
-    const linkedCount = getLinkedTpsForMaterials(nextIds, tps).length;
-    if (linkedCount > 0) {
+    const linkedAll = getLinkedTpsForMaterials(nextIds, tps);
+    const availableCount = linkedAll.filter((tp) => !claimedBefore.has(tp.id)).length;
+    if (availableCount > 0) {
       if (currentRow.element.trim() || currentRow.cpText.trim()) {
         // Automatically analyze & filter TPs matching this row's Element/CP via AI
         void runFilterRowTps(updatedRow);
@@ -370,6 +390,11 @@ export function CpTpAtpMatrixView({
           'Isi kolom Elemen atau CP lalu klik "Filter TP (AI)" agar AI hanya menampilkan TP yang sesuai elemen.',
         );
       }
+    } else if (linkedAll.length > 0) {
+      notify(
+        'info',
+        'Semua TP dari materi ini sudah terpilih di baris sebelumnya. Tambahkan atau buat TP baru bila diperlukan.',
+      );
     }
   };
 
@@ -402,6 +427,11 @@ export function CpTpAtpMatrixView({
   };
 
   const handleToggleTpInRow = (rowId: string, tpId: string) => {
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], rowId, tpsRef.current);
+    if (claimedBefore.has(tpId)) {
+      notify('info', 'TP ini sudah terpilih di baris sebelumnya dan tidak dapat dipilih ulang.');
+      return;
+    }
     updateRow(rowId, (r) => {
       const excluded = new Set(r.excludedTpIds || []);
       if (excluded.has(tpId)) {
@@ -413,7 +443,9 @@ export function CpTpAtpMatrixView({
       const activeIds = getActiveTpsForMatrixRow(
         { materialIds: r.materialIds, excludedTpIds: nextExcluded },
         tps,
-      ).map((tp) => tp.id);
+      )
+        .filter((tp) => !claimedBefore.has(tp.id))
+        .map((tp) => tp.id);
       return {
         ...r,
         excludedTpIds: nextExcluded,
@@ -430,8 +462,12 @@ export function CpTpAtpMatrixView({
       const curMatMap = materialMapRef.current;
       const existsAlready = matrixDocsRef.current.some((d) => d.id === sourceDoc.id);
 
+      const claimedForSave = new Set<string>();
       const cleanedRows: CpTpAtpMatrixRow[] = (sourceDoc.matrixRows || []).slice(0, 40).map((r) => {
-        const activeTps = getActiveTpsForMatrixRow(r, curTps);
+        const activeTps = getActiveTpsForMatrixRow(r, curTps).filter(
+          (tp) => !claimedForSave.has(tp.id),
+        );
+        activeTps.forEach((tp) => claimedForSave.add(tp.id));
         const matNames = r.materialIds
           .map((id, idx) => curMatMap.get(id)?.name || r.materialNames?.[idx] || '')
           .filter(Boolean);
@@ -618,7 +654,8 @@ export function CpTpAtpMatrixView({
   };
 
   const requestGenerateRowAtp = (row: CpTpAtpMatrixRow) => {
-    const activeTps = getActiveTpsForMatrixRow(row, tps);
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], row.id, tpsRef.current);
+    const activeTps = getActiveTpsForMatrixRow(row, tps).filter((tp) => !claimedBefore.has(tp.id));
     const hasContent =
       Boolean(row.element.trim()) ||
       Boolean(row.cpText.trim()) ||
@@ -895,7 +932,10 @@ export function CpTpAtpMatrixView({
   };
 
   const handleOpenReplaceModal = (row: CpTpAtpMatrixRow) => {
-    const linked = getLinkedTpsForMaterials(row.materialIds, tps);
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], row.id, tpsRef.current);
+    const linked = getLinkedTpsForMaterials(row.materialIds, tps).filter(
+      (t) => !claimedBefore.has(t.id),
+    );
     const excl = new Set(row.excludedTpIds || []);
     const firstUnmatched = linked.find((t) => excl.has(t.id));
     setReplaceTargetTpId(firstUnmatched?.id || '');
@@ -906,7 +946,10 @@ export function CpTpAtpMatrixView({
     if (!replaceModalRowId || !replaceTargetTpId) return;
     const row = rows.find((r) => r.id === replaceModalRowId);
     if (!row) return;
-    const linked = getLinkedTpsForMaterials(row.materialIds, tps);
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], row.id, tpsRef.current);
+    const linked = getLinkedTpsForMaterials(row.materialIds, tps).filter(
+      (t) => !claimedBefore.has(t.id),
+    );
     const excl = new Set(row.excludedTpIds || []);
     const oldTp = linked.find((t) => t.id === replaceTargetTpId);
     const active = linked.filter((t) => !excl.has(t.id));
@@ -1025,7 +1068,8 @@ export function CpTpAtpMatrixView({
     const matNames = row.materialIds
       .map((id, idx) => materialMap.get(id)?.name || row.materialNames?.[idx] || '')
       .filter(Boolean);
-    const activeTps = getActiveTpsForMatrixRow(row, tps);
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], row.id, tpsRef.current);
+    const activeTps = getActiveTpsForMatrixRow(row, tps).filter((tp) => !claimedBefore.has(tp.id));
 
     // Skip doomed HTTP 405 POST on unconfigured GitHub Pages and run free local engine directly
     if (isStaticHostWithoutBackend()) {
@@ -1086,9 +1130,18 @@ export function CpTpAtpMatrixView({
   };
 
   const runFilterRowTps = async (row: CpTpAtpMatrixRow): Promise<boolean> => {
-    const linkedTps = getLinkedTpsForMaterials(row.materialIds, tps);
-    if (linkedTps.length === 0) {
+    const allLinkedTps = getLinkedTpsForMaterials(row.materialIds, tps);
+    if (allLinkedTps.length === 0) {
       notify('warning', 'Belum ada TP yang terhubung ke materi esensial pada baris ini.');
+      return false;
+    }
+    const claimedBefore = getClaimedTpIdsBeforeRow(docRef.current.matrixRows || [], row.id, tpsRef.current);
+    const linkedTps = allLinkedTps.filter((tp) => !claimedBefore.has(tp.id));
+    if (linkedTps.length === 0) {
+      notify(
+        'info',
+        'Semua TP dari materi pada baris ini sudah terpilih di baris sebelumnya. Klik "Buat TP Otomatis (AI)" untuk menyusun TP baru sesuai CP.',
+      );
       return false;
     }
     if (!row.element.trim() && !row.cpText.trim()) {
@@ -1439,16 +1492,24 @@ export function CpTpAtpMatrixView({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, rowIdx) => {
-                const linkedTps = getLinkedTpsForMaterials(row.materialIds, tps);
-                const excludedSet = new Set(row.excludedTpIds || []);
-                const activeTps = linkedTps.filter((tp) => !excludedSet.has(tp.id));
-                const isGeneratingThis = generatingRowId === row.id;
-                const isFilteringThis = filteringRowId === row.id;
-                const showTpFilter = openTpFilterRowId === row.id;
-                const availableToPick = orderedMaterials.filter(
-                  (m) => !row.materialIds.includes(m.id),
-                );
+              {(() => {
+                const runningClaimedTpIds = new Set<string>();
+                return rows.map((row, rowIdx) => {
+                  const allLinkedTps = getLinkedTpsForMaterials(row.materialIds, tps);
+                  const hiddenAsAlreadyUsed = allLinkedTps.filter((tp) =>
+                    runningClaimedTpIds.has(tp.id),
+                  );
+                  const linkedTps = allLinkedTps.filter((tp) => !runningClaimedTpIds.has(tp.id));
+                  const excludedSet = new Set(row.excludedTpIds || []);
+                  const activeTps = linkedTps.filter((tp) => !excludedSet.has(tp.id));
+                  // Claim active TPs from this row so they will NOT appear in subsequent rows
+                  activeTps.forEach((tp) => runningClaimedTpIds.add(tp.id));
+                  const isGeneratingThis = generatingRowId === row.id;
+                  const isFilteringThis = filteringRowId === row.id;
+                  const showTpFilter = openTpFilterRowId === row.id;
+                  const availableToPick = orderedMaterials.filter(
+                    (m) => !row.materialIds.includes(m.id),
+                  );
 
                 return (
                   <tr
@@ -1594,7 +1655,7 @@ export function CpTpAtpMatrixView({
                         <div className="text-xs italic text-slate-400 py-2">
                           Otomatis dianalisis AI & ditampilkan sesuai Elemen setelah Anda memilih Materi Esensial.
                         </div>
-                      ) : linkedTps.length === 0 ? (
+                      ) : allLinkedTps.length === 0 ? (
                         <div className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-lg p-2.5 space-y-1.5">
                           <p>Belum ada TP yang dihubungkan ke materi ini.</p>
                           <button
@@ -1604,6 +1665,30 @@ export function CpTpAtpMatrixView({
                           >
                             Atur TP di Kelola Materi Pembelajaran
                           </button>
+                        </div>
+                      ) : linkedTps.length === 0 ? (
+                        <div className="text-xs text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 space-y-2 leading-relaxed">
+                          <p>
+                            Semua TP pada materi ini ({hiddenAsAlreadyUsed.length} TP) sudah terpilih di baris sebelumnya sehingga tidak dimunculkan ulang.
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void runGenerateMissingElementTp(row, allLinkedTps)}
+                              disabled={Boolean(creatingTpRowId) || Boolean(filteringRowId) || Boolean(generatingRowId)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              Buat TP Otomatis (AI)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={onOpenBankTp}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-[11px] font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer"
+                            >
+                              Bank TP
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <>
@@ -1700,10 +1785,16 @@ export function CpTpAtpMatrixView({
                             </div>
                           </div>
 
+                          {hiddenAsAlreadyUsed.length > 0 && (
+                            <div className="text-[10.5px] leading-snug text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 rounded-lg px-2 py-1">
+                              {hiddenAsAlreadyUsed.length} TP tidak ditampilkan karena sudah terpilih di baris sebelumnya.
+                            </div>
+                          )}
+
                           {showTpFilter && (
                             <div className="p-2 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/30 space-y-2">
                               <div className="text-[10.5px] font-semibold text-indigo-800 dark:text-indigo-200">
-                                Semua TP dari materi terpilih ({linkedTps.length} TP) — centang yang tampil untuk elemen &ldquo;{row.element || 'baris ini'}&rdquo;:
+                                TP tersedia dari materi terpilih ({linkedTps.length} TP) — centang yang tampil untuk elemen &ldquo;{row.element || 'baris ini'}&rdquo;:
                               </div>
                               {linkedTps.map((tp) => {
                                 const checked = !excludedSet.has(tp.id);
@@ -1819,7 +1910,8 @@ export function CpTpAtpMatrixView({
                     </td>
                   </tr>
                 );
-              })}
+                });
+              })()}
             </tbody>
           </table>
         </div>
@@ -1892,7 +1984,10 @@ export function CpTpAtpMatrixView({
       {replaceModalRowId && (() => {
         const targetRow = rows.find((r) => r.id === replaceModalRowId);
         if (!targetRow) return null;
-        const linked = getLinkedTpsForMaterials(targetRow.materialIds, tps);
+        const claimedBefore = getClaimedTpIdsBeforeRow(rows, targetRow.id, tps);
+        const linked = getLinkedTpsForMaterials(targetRow.materialIds, tps).filter(
+          (t) => !claimedBefore.has(t.id),
+        );
         const excl = new Set(targetRow.excludedTpIds || []);
         const active = linked.filter((t) => !excl.has(t.id));
         const unmatched = linked.filter((t) => excl.has(t.id));

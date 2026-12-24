@@ -40,6 +40,9 @@ export interface RppModuleGenContext {
   customModelName?: string;
   graduateDimensions: string[];
   teacherNotes?: string;
+  stimulusText?: string;
+  stimulusType?: string;
+  stimulusBrief?: string;
   existingDesign?: RpmLearningDesign;
   existingExperience?: RpmLearningExperience;
   existingAssessment?: RpmAssessmentModule;
@@ -414,7 +417,10 @@ export function generateLkpdLocally(ctx: RppModuleGenContext): RpmLkpdModule {
       'Lembar LKPD cetak ini',
       'Sumber bacaan/contoh kasus kontekstual yang dibagikan guru',
     ],
-    stimulusText: `Perhatikan situasi kontekstual terkait "${matLabel}" dalam kehidupan sehari-hari. Sering kali kita menjumpai informasi, peristiwa, atau persoalan yang menuntut pemahaman cermat sebelum menarik simpulan maupun menghasilkan karya. Amati contoh yang disajikan guru, tandai informasi utama, lalu hubungkan dengan pengetahuan yang sudah kalian miliki.`,
+    stimulusText:
+      ctx.stimulusText && ctx.stimulusText.trim().length > 0
+        ? ctx.stimulusText.trim()
+        : `Perhatikan situasi kontekstual terkait "${matLabel}" dalam kehidupan sehari-hari. Sering kali kita menjumpai informasi, peristiwa, atau persoalan yang menuntut pemahaman cermat sebelum menarik simpulan maupun menghasilkan karya. Amati contoh yang disajikan guru, tandai informasi utama, lalu hubungkan dengan pengetahuan yang sudah kalian miliki.`,
     activitySteps: [
       'Tahap 1 — Amati: Baca stimulus secara individu dan catat 2 hal penting atau pertanyaan yang muncul.',
       'Tahap 2 — Eksplorasi: Diskusikan bersama kelompok untuk mengidentifikasi konsep dan bukti terkait materi.',

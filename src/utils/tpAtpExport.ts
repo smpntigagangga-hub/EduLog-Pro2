@@ -424,13 +424,17 @@ export function printCpTpAtpMatrixWithLetterhead(
   const materialMap = new Map(materials.map((m) => [m.id, m]));
   const rows = doc.matrixRows || [];
 
+  const claimedTpIds = new Set<string>();
   const bodyRows =
     rows.length === 0
       ? `<tr><td colspan="5" class="text-center" style="padding:18px;border:1px solid #000;">Belum ada baris CP–TP–ATP.</td></tr>`
       : rows
           .map((row) => {
             const matNames = resolveMatrixMaterialNames(row, materialMap);
-            const activeTps = getActiveTpsForMatrixRow(row, tps);
+            const activeTps = getActiveTpsForMatrixRow(row, tps).filter(
+              (tp) => !claimedTpIds.has(tp.id),
+            );
+            activeTps.forEach((tp) => claimedTpIds.add(tp.id));
             const tpHtml =
               activeTps.length > 0
                 ? `<ul style="margin:0;padding-left:18px;list-style-type:disc;">${activeTps

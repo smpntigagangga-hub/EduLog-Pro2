@@ -24,6 +24,8 @@ import {
   RotateCcw,
   Cloud,
   Download,
+  Trash2,
+  FileText,
 } from 'lucide-react';
 import type {
   AdminDocStatus,
@@ -140,6 +142,23 @@ const STAGES: Array<{ key: StageKey; label: string; shortLabel: string; icon: ty
   { key: 'preview', label: '9. Pratinjau & Simpan', shortLabel: 'Pratinjau', icon: Printer },
 ];
 
+const STIMULUS_TYPE_OPTIONS = [
+  'Cerita / Teks Bacaan Kontekstual',
+  'Studi Kasus Nyata',
+  'Dialog / Percakapan',
+  'Artikel / Berita Ringkas',
+  'Teks Diskusi / Argumentatif',
+  'Fenomena / Masalah Matematika–Sains',
+  'Bebas Sesuai Arahan Penyusun',
+] as const;
+
+function countWords(text: string): number {
+  return String(text ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
 export function RppModularView({
   user,
   mode = 'cloud',
@@ -165,6 +184,9 @@ export function RppModularView({
   const [isEditingMap, setIsEditingMap] = useState<Record<string, boolean>>({});
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [generatingStimulus, setGeneratingStimulus] = useState(false);
+  const [stimulusElapsedSec, setStimulusElapsedSec] = useState(0);
+  const [copiedStimulus, setCopiedStimulus] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'waiting' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [materialSearch, setMaterialSearch] = useState('');
@@ -175,6 +197,7 @@ export function RppModularView({
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stimulusAbortRef = useRef<AbortController | null>(null);
   const savingRef = useRef(false);
   const editVersionRef = useRef(0);
   const latestDraftRef = useRef<LessonPlan | null>(null);
@@ -609,6 +632,7 @@ export function RppModularView({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      stimulusAbortRef.current?.abort();
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
   }, []);
@@ -647,6 +671,9 @@ export function RppModularView({
       customModelName: design?.customModelName,
       graduateDimensions: draft.graduateDimensions || [],
       teacherNotes: draft.notes,
+      stimulusText: draft.rpmData?.stimulus?.text?.trim() || undefined,
+      stimulusType: draft.rpmData?.stimulus?.type || undefined,
+      stimulusBrief: draft.rpmData?.stimulus?.brief?.trim() || undefined,
       existingDesign: draft.rpmData?.learningDesign,
       existingExperience: draft.rpmData?.learningExperience,
       existingAssessment: draft.rpmData?.assessmentModule,
@@ -761,6 +788,115 @@ export function RppModularView({
     },
     [draft, notify, persistDraft, selectedElementOption],
   );
+
+  const handleGenerateStimulus = useCallback(async () => {
+    const current = latestDraftRef.current || draft;
+    if (!current) return;
+    const stim = current.rpmData?.stimulus;
+    const stimType = stim?.type || STIMULUS_TYPE_OPTIONS[0];
+    const stimBrief = (stim?.brief || '').trim();
+    const hasMaterial = (current.materialNames || []).length > 0;
+    const hasTp = selectedTps.length > 0;
+
+    if (!hasMaterial && !hasTp && !stimBrief) {
+      notify('error', 'Pilih materi/TP atau isi keinginan penyusun terlebih dahulu sebelum membuat stimulus.');
+      return;
+    }
+
+    if (isStaticHostWithoutBackend()) {
+      notify(
+        'error',
+        'Fitur Generate Stimulus AI (min. 300 kata) memerlukan server backend aktif dengan GEMINI_API_KEY. Anda tetap dapat mengetik atau menempel stimulus secara manual.',
+      );
+      return;
+    }
+
+    setGeneratingStimulus(true);
+    setStimulusElapsedSec(0);
+    stimulusAbortRef.current?.abort();
+    const controller = new AbortController();
+    stimulusAbortRef.current = controller;
+
+    try {
+      const apiRes = await runTpAtpAsyncJob<{
+        title?: string;
+        stimulusText: string;
+        wordCount?: number;
+        keyTakeaways?: string[];
+      }>(
+        '/api/rpp/generate-stimulus/start',
+        {
+          subject: current.subject,
+          phase: current.phase,
+          className: current.className || '',
+          element: current.element || '',
+          cpText: current.rpmData?.learningDesign?.cpTextSnapshot || selectedElementOption?.cpText || '',
+          materialNames: current.materialNames || [],
+          materialDescription: current.rpmData?.materialDescription || '',
+          tps: selectedTps.map((t) => ({
+            code: t.code,
+            description: t.description,
+            indicators: t.indicators,
+          })),
+          stimulusType: stimType,
+          teacherBrief: stimBrief,
+        },
+        (sec) => setStimulusElapsedSec(sec),
+        controller.signal,
+      );
+
+      if (!apiRes.ok) {
+        notify('error', apiRes.error);
+        return;
+      }
+
+      const generatedText = String(apiRes.data.stimulusText ?? '').trim();
+      if (!generatedText) {
+        notify('error', 'AI belum mengembalikan teks stimulus. Silakan coba lagi.');
+        return;
+      }
+
+      const generatedTitle = String(apiRes.data.title ?? '').trim();
+      const words = countWords(generatedText);
+      const baseDraft = latestDraftRef.current || current;
+      const nextPlan: LessonPlan = {
+        ...baseDraft,
+        rpmData: {
+          ...(baseDraft.rpmData || {}),
+          stimulus: {
+            text: generatedText,
+            title: generatedTitle || undefined,
+            type: stimType,
+            brief: stimBrief || undefined,
+            updatedAt: new Date().toISOString(),
+            engine: 'ai',
+          },
+        },
+      };
+      editVersionRef.current += 1;
+      latestDraftRef.current = nextPlan;
+      saveDraft(`rpp_${nextPlan.id}`, nextPlan);
+      setDraft(nextPlan);
+      const savedOk = await persistDraft(nextPlan, `AI menyusun stimulus (${words} kata)`, {
+        silent: true,
+      });
+      if (savedOk) {
+        notify(
+          words >= 300 ? 'success' : 'info',
+          words >= 300
+            ? `Stimulus berhasil dibuat AI (${words} kata) dan siap dipakai di seluruh modul RPP & LKPD.`
+            : `Stimulus selesai dibuat AI (${words} kata). Tambahkan sedikit rincian agar mencapai minimal 300 kata.`,
+        );
+      } else {
+        notify(
+          'error',
+          `Stimulus (${words} kata) sudah tampil di editor & cadangan perangkat, namun belum tersimpan ke database. Tekan Coba Simpan Lagi.`,
+        );
+      }
+    } finally {
+      setGeneratingStimulus(false);
+    }
+  }, [draft, notify, persistDraft, selectedElementOption, selectedTps]);
 
   const handleGenerateModule = useCallback(
     async (moduleKey: Exclude<RpmModuleKey, 'identity'>) => {
@@ -1683,6 +1819,226 @@ export function RppModularView({
               </div>
             )}
           </div>
+
+          {/* F. Stimulus Pembelajaran (Minimal 300 Kata) */}
+          {(() => {
+            const stim = draft.rpmData?.stimulus;
+            const stimType = stim?.type || STIMULUS_TYPE_OPTIONS[0];
+            const stimBrief = stim?.brief || '';
+            const stimTitle = stim?.title || '';
+            const stimText = stim?.text || '';
+            const stimWords = countWords(stimText);
+            const meetsMin = stimWords >= 300;
+            const canGenerate =
+              !generatingStimulus &&
+              ((draft.materialNames || []).length > 0 ||
+                selectedTps.length > 0 ||
+                stimBrief.trim().length > 0);
+
+            return (
+              <div className="space-y-3 pt-4 border-t border-slate-200">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>F. Stimulus Pembelajaran (Minimal 300 Kata)</span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Tulis arahan penyusun agar AI merangkai teks stimulus utuh (min. 300 kata) yang otomatis menjadi acuan Desain, Pengalaman Belajar, Asesmen, dan LKPD.
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      stimWords === 0
+                        ? 'bg-slate-50 text-slate-600 border-slate-200'
+                        : meetsMin
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {stimWords === 0
+                      ? '0 kata · min. 300 kata'
+                      : meetsMin
+                        ? `${stimWords} kata · memenuhi min. 300`
+                        : `${stimWords} kata · kurang ${300 - stimWords} kata`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">Jenis Stimulus</span>
+                    <select
+                      value={stimType}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        mutateDraft((p) => ({
+                          ...p,
+                          rpmData: {
+                            ...(p.rpmData || {}),
+                            stimulus: {
+                              text: p.rpmData?.stimulus?.text || '',
+                              ...(p.rpmData?.stimulus || {}),
+                              type: val,
+                            },
+                          },
+                        }));
+                      }}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                    >
+                      {STIMULUS_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="font-semibold text-slate-700">Keinginan / Arahan Penyusun</span>
+                    <textarea
+                      rows={2}
+                      value={stimBrief}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        mutateDraft((p) => ({
+                          ...p,
+                          rpmData: {
+                            ...(p.rpmData || {}),
+                            stimulus: {
+                              text: p.rpmData?.stimulus?.text || '',
+                              ...(p.rpmData?.stimulus || {}),
+                              brief: val,
+                            },
+                          },
+                        }));
+                      }}
+                      placeholder="Contoh: Kisah siswa SMP di desa pesisir yang mengamati sampah plastik usai hujan deras, ada dialog singkat dua teman, dan memicu pertanyaan sebab-akibat..."
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateStimulus()}
+                    disabled={!canGenerate}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {generatingStimulus ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyusun stimulus AI... ({stimulusElapsedSec} dtk)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Generate Stimulus (AI)</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!stimText.trim()}
+                    onClick={() => {
+                      const payload = stimTitle ? `${stimTitle}\n\n${stimText}` : stimText;
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(payload).then(() => {
+                          setCopiedStimulus(true);
+                          setTimeout(() => setCopiedStimulus(false), 1800);
+                          notify('success', 'Teks stimulus berhasil disalin.');
+                        });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-40"
+                  >
+                    {copiedStimulus ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedStimulus ? 'Tersalin' : 'Salin'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!stimText.trim() && !stimTitle.trim()}
+                    onClick={() => {
+                      mutateDraft((p) => ({
+                        ...p,
+                        rpmData: {
+                          ...(p.rpmData || {}),
+                          stimulus: {
+                            type: p.rpmData?.stimulus?.type || STIMULUS_TYPE_OPTIONS[0],
+                            brief: p.rpmData?.stimulus?.brief || '',
+                            text: '',
+                            title: undefined,
+                            updatedAt: new Date().toISOString(),
+                            engine: 'manual',
+                          },
+                        },
+                      }));
+                      notify('info', 'Teks stimulus dibersihkan.');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-xs font-semibold text-slate-600 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Bersihkan</span>
+                  </button>
+                  {stim?.engine === 'ai' && stimText.trim() && (
+                    <span className="text-[11px] font-medium text-emerald-700 ml-auto">
+                      Dihasilkan AI · dapat diedit bebas
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-700">Judul Stimulus (Opsional)</span>
+                    <input
+                      type="text"
+                      value={stimTitle}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        mutateDraft((p) => ({
+                          ...p,
+                          rpmData: {
+                            ...(p.rpmData || {}),
+                            stimulus: {
+                              text: p.rpmData?.stimulus?.text || '',
+                              ...(p.rpmData?.stimulus || {}),
+                              title: val,
+                            },
+                          },
+                        }));
+                      }}
+                      placeholder="Akan terisi otomatis oleh AI atau ketik judul stimulus Anda..."
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-700">Teks Stimulus</span>
+                    <textarea
+                      rows={10}
+                      value={stimText}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        mutateDraft((p) => ({
+                          ...p,
+                          rpmData: {
+                            ...(p.rpmData || {}),
+                            stimulus: {
+                              ...(p.rpmData?.stimulus || {}),
+                              text: val,
+                              type: p.rpmData?.stimulus?.type || STIMULUS_TYPE_OPTIONS[0],
+                              updatedAt: new Date().toISOString(),
+                              engine: p.rpmData?.stimulus?.engine === 'ai' && val === p.rpmData?.stimulus?.text ? 'ai' : 'manual',
+                            },
+                          },
+                        }));
+                      }}
+                      placeholder="Klik 'Generate Stimulus (AI)' untuk menyusun teks stimulus minimal 300 kata sesuai arahan Anda, atau ketik/tempel teks stimulus sendiri di sini..."
+                      className="w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-slate-50/50 text-[13px] leading-relaxed text-slate-800 resize-y focus:outline-none focus:bg-white focus:ring-2 focus:ring-emerald-500/40"
+                    />
+                  </label>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

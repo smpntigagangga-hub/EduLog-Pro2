@@ -2374,6 +2374,175 @@ async function startServer() {
     });
   }
 
+  const RPP_STIMULUS_SCHEMA = {
+    type: 'object',
+    properties: {
+      title: { type: 'string' },
+      stimulusText: { type: 'string' },
+      keyTakeaways: {
+        type: 'array',
+        items: { type: 'string' },
+      },
+    },
+    required: ['title', 'stimulusText', 'keyTakeaways'],
+  };
+
+  function countStimulusWords(text: string): number {
+    return String(text ?? '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+  }
+
+  app.post('/api/rpp/generate-stimulus/start', express.json({ limit: '512kb' }), (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const subject = String(body.subject ?? '').trim().slice(0, 120);
+    const phase = String(body.phase ?? '').trim().slice(0, 40);
+    const className = String(body.className ?? '').trim().slice(0, 80);
+    const element = String(body.element ?? '').trim().slice(0, 160);
+    const cpText = String(body.cpText ?? '').trim().slice(0, 2000);
+    const stimulusType = String(body.stimulusType ?? 'Cerita / Teks Bacaan Kontekstual').trim().slice(0, 140);
+    const teacherBrief = String(body.teacherBrief ?? '').trim().slice(0, 2000);
+    const materialDescription = String(body.materialDescription ?? '').trim().slice(0, 2000);
+    const materialNames = (Array.isArray(body.materialNames) ? body.materialNames : [])
+      .map((m) => String(m ?? '').trim().slice(0, 200))
+      .filter(Boolean)
+      .slice(0, 10);
+    const tps = (Array.isArray(body.tps) ? body.tps : [])
+      .slice(0, 15)
+      .map((t) => {
+        const o = (t || {}) as Record<string, unknown>;
+        return {
+          code: String(o.code ?? '').trim().slice(0, 40),
+          description: String(o.description ?? '').trim().slice(0, 600),
+          indicators: String(o.indicators ?? '').trim().slice(0, 600),
+        };
+      })
+      .filter((t) => t.description);
+
+    if (materialNames.length === 0 && tps.length === 0 && !teacherBrief) {
+      res.status(400).json({
+        error: 'Pilih materi/TP atau isi keinginan penyusun terlebih dahulu sebelum membuat stimulus.',
+      });
+      return;
+    }
+
+    startTpAtpJob(res, async (ai) => {
+      const systemInstruction = [
+        'Anda adalah guru penulis bahan ajar Indonesia berpengalaman yang mahir menyusun STIMULUS PEMBELAJARAN bermutu tinggi, hidup, otentik, dan kaya rincian.',
+        'Tugas: Tulis satu teks stimulus pembelajaran utuh sesuai JENIS STIMULUS dan KEINGINAN/ARAHAN PENYUSUN, serta benar-benar relevan dengan mata pelajaran, jenjang/kelas, materi, dan Tujuan Pembelajaran (TP).',
+        'SYARAT MUTLAK PANJANG TEKS:',
+        '- `stimulusText` WAJIB MINIMAL 300 KATA (target ideal: 360–460 kata, terbagi rapi dalam 4–6 paragraf atau rangkaian dialog yang enak dibaca).',
+        '- Jangan mengisi panjang teks dengan pengulangan kalimat hambar atau basa-basi. Perkaya dengan latar tempat/suasana nyata di Indonesia, tokoh/situasi konkret, data/fakta ilustratif yang masuk akal, konflik atau dilema kecil, dialog singkat, atau rincian pengamatan yang memantik siswa berpikir kritis (C3–C6).',
+        '- Jangan cantumkan label seperti "(350 kata)", instruksi untuk guru, soal latihan, atau kunci jawaban di dalam `stimulusText`. Tulis murni teks stimulus yang siap dibaca siswa.',
+        '- `title`: judul stimulus yang menarik, membumi, dan memancing rasa ingin tahu (bukan "Stimulus Pembelajaran Materi X").',
+        '- `keyTakeaways`: 3 poin ringkas gagasan/unsur penting yang terkandung dalam stimulus untuk memudahkan guru mengaitkannya ke kegiatan kelas & asesmen.',
+        HUMAN_INDONESIAN_STYLE_RULE,
+      ].join('\n');
+
+      const basePayload = JSON.stringify({
+        subject,
+        phase,
+        className,
+        element,
+        cpText: cpText || undefined,
+        materialNames,
+        materialDescription: materialDescription || undefined,
+        tps,
+        stimulusType,
+        teacherBrief: teacherBrief || '(Tidak ada arahan khusus — sesuaikan paling alami dengan materi & TP di atas.)',
+      });
+
+      const callModel = async (inputPrompt: string) => {
+        const interaction = await ai.interactions.create({
+          model: AI_DEEP_MODEL,
+          system_instruction: systemInstruction,
+          input: inputPrompt,
+          generation_config: AI_DEEP_THINKING_CONFIG,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: RPP_STIMULUS_SCHEMA,
+          },
+        });
+        const raw = (interaction.output_text || '').trim();
+        if (!raw) return null;
+        try {
+          return JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      };
+
+      let parsed = await callModel(
+        [
+          `Susun stimulus berjenis "${stimulusType}" dengan panjang WAJIB minimal 300 kata (target 360–460 kata).`,
+          teacherBrief ? `Prioritaskan keinginan/arahan penyusun berikut: ${teacherBrief}` : '',
+          `Data pembelajaran:\n${basePayload}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
+
+      if (!parsed || !String(parsed.stimulusText ?? '').trim()) {
+        return {
+          ok: false,
+          statusCode: 502,
+          error: 'AI tidak mengembalikan teks stimulus yang valid. Silakan coba ulang.',
+        };
+      }
+
+      let title = String(parsed.title ?? '').trim();
+      let stimulusText = String(parsed.stimulusText ?? '').trim();
+      let keyTakeaways = Array.isArray(parsed.keyTakeaways)
+        ? parsed.keyTakeaways.map((k) => String(k ?? '').trim()).filter(Boolean).slice(0, 5)
+        : [];
+      let wordCount = countStimulusWords(stimulusText);
+
+      // Automatic single expansion retry if the first draft is below the 300-word requirement
+      if (wordCount < 300) {
+        const expanded = await callModel(
+          [
+            `Draf stimulus sebelumnya baru terdiri dari ${wordCount} kata dan belum mencapai syarat WAJIB minimal 300 kata.`,
+            `Kembangkan draf tersebut menjadi 380–480 kata yang utuh, lebih hidup, dan mendalam (tambahkan detail suasana, percakapan/sudut pandang, contoh nyata, atau data kontekstual yang relevan — bukan pengulangan kalimat!). Pertahankan judul, alur utama, jenis "${stimulusType}", dan keinginan penyusun.`,
+            teacherBrief ? `Keinginan penyusun: ${teacherBrief}` : '',
+            `Draf sebelumnya (${wordCount} kata):\nJudul: ${title}\n\n${stimulusText}`,
+            `Konteks materi & TP:\n${basePayload}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+        );
+        if (expanded && String(expanded.stimulusText ?? '').trim()) {
+          const expText = String(expanded.stimulusText ?? '').trim();
+          const expCount = countStimulusWords(expText);
+          if (expCount > wordCount) {
+            title = String(expanded.title ?? title).trim() || title;
+            stimulusText = expText;
+            wordCount = expCount;
+            if (Array.isArray(expanded.keyTakeaways) && expanded.keyTakeaways.length > 0) {
+              keyTakeaways = expanded.keyTakeaways
+                .map((k) => String(k ?? '').trim())
+                .filter(Boolean)
+                .slice(0, 5);
+            }
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        data: {
+          title,
+          stimulusText,
+          wordCount,
+          keyTakeaways,
+        },
+      };
+    });
+  });
+
   app.post('/api/rpp/generate-module/start', express.json({ limit: '512kb' }), (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const moduleKey = String(body.module ?? '').trim();
@@ -2415,6 +2584,11 @@ async function startServer() {
         .join(', ');
       const activeModelLabel = selectedModel === 'Lainnya' ? customModelName || 'Model Kustom' : selectedModel;
 
+      const teacherStimulusText = String(ctx.stimulusText ?? '').trim();
+      const teacherStimulusRule = teacherStimulusText
+        ? `\nCATATAN STIMULUS PENYUSUN (WAJIB DIGUNAKAN): Guru sudah menyiapkan teks stimulus khusus (${countStimulusWords(teacherStimulusText)} kata) pada kolom \`stimulusText\`. Jadikan stimulus ini sebagai jangkar utama—rujuk detail, tokoh, situasi, data, atau kutipannya secara konkret di dalam kegiatan, pertanyaan, tugas, maupun observasi (jangan mengabaikannya atau mengganti dengan contoh generik lain!).`
+        : '';
+
       const moduleInstructions: Record<string, string> = {
         design: [
           'Anda adalah guru senior sekaligus perancang pembelajaran Kurikulum Merdeka dan Pembelajaran Mendalam (Deep Learning).',
@@ -2429,6 +2603,7 @@ async function startServer() {
           '7. `initialKnowledge`: rumuskan secara realistis bekal awal sekaligus miskonsepsi yang sering dibawa siswa tentang materi ini.',
           '8. Gunakan istilah resmi 8 Dimensi Profil Lulusan: "Keimanan dan Ketakwaan terhadap Tuhan YME", "Kewargaan", "Penalaran Kritis", "Kreativitas", "Kolaborasi", "Kemandirian", "Kesehatan", "Komunikasi". Pilih 2–4 yang paling relevan saja.',
           HUMAN_INDONESIAN_STYLE_RULE,
+          teacherStimulusRule,
         ].join('\n'),
         experience: [
           'Anda adalah guru praktisi Pembelajaran Mendalam (Mindful, Meaningful, Joyful) yang merancang skenario pertemuan nyata di kelas.',
@@ -2444,6 +2619,7 @@ async function startServer() {
           '- `teacherReflection`: 3 pertanyaan evaluasi diri guru yang spesifik terhadap keberhasilan langkah dan potensi hambatan pada materi ini.',
           '- `remedialEnrichment`: langkah remedial konkret (misal untuk miskonsepsi spesifik di materi ini) dan pengayaan menantang bagi siswa yang tuntas cepat.',
           HUMAN_INDONESIAN_STYLE_RULE,
+          teacherStimulusRule,
         ].join('\n'),
         assessment: [
           'Anda adalah perancang asesmen autentik Kurikulum Merdeka yang sangat teliti dan praktis.',
@@ -2458,6 +2634,7 @@ async function startServer() {
           '   - `expectedProduct`: deskripsi rinci hasil akhir yang harus dikumpulkan/ditampilkan siswa.',
           '   - `answerKeyOrCriteria`: kunci jawaban konkret atau acuan jawaban tiap butir tugas, rincian skor per nomor (total 100), panduan konversi nilai, serta catatan tindak lanjut remedial & pengayaan spesifik per kompetensi.',
           HUMAN_INDONESIAN_STYLE_RULE,
+          teacherStimulusRule,
         ].join('\n'),
         lkpd: [
           'Anda adalah guru kreatif perancang Lembar Kerja Peserta Didik (LKPD) cetak yang benar-benar disukai siswa—hangat, membumi, interaktif, dan SANGAT BERBEDA suasananya dari teks RPP.',
@@ -2466,7 +2643,9 @@ async function startServer() {
           '- `objective`: tulis dalam sudut pandang siswa yang hangat ("Setelah mengerjakan lembar ini, kamu bisa...").',
           '- `studentInstructions`: 4–5 petunjuk kerja yang jelas, ramah, dan langsung membimbing siswa (gunakan sapaan "kamu/kalian").',
           '- `toolsAndMaterials`: daftar alat/bahan nyata yang benar-benar digunakan dalam lembar kerja ini.',
-          '- `stimulusText`: WAJIB buat STIMULUS ASLI & KAYA (sekitar 130–240 kata) yang ditulis khusus untuk materi ini—boleh berupa kutipan teks autentik, kisah pendek keseharian remaja Indonesia, dialog situasi nyata, kasus sekolah/masyarakat, atau ringkasan data/perbandingan konkret. Stimulus ini HARUS benar-benar dirujuk oleh pertanyaan di `tasks`! Dilarang menulis stimulus umum 1–2 kalimat.',
+          teacherStimulusText
+            ? `- \`stimulusText\`: WAJIB salin utuh teks \`stimulusText\` milik penyusun (${countStimulusWords(teacherStimulusText)} kata) tanpa meringkas, memotong, atau menggantinya! Seluruh langkah, pertanyaan di \`tasks\`, dan \`workspaceTable\` harus mengacu langsung pada detail isi stimulus tersebut.`
+            : '- `stimulusText`: WAJIB buat STIMULUS ASLI & KAYA (minimal 300 kata, ideal 320–420 kata) yang ditulis khusus untuk materi ini—boleh berupa kutipan teks autentik, kisah pendek keseharian remaja Indonesia, dialog situasi nyata, kasus sekolah/masyarakat, atau ringkasan data/perbandingan konkret. Stimulus ini HARUS benar-benar dirujuk oleh pertanyaan di `tasks`!',
           '- `activitySteps`: 4–6 langkah belajar berjenjang yang alami (membaca/mengamati stimulus → menandai & bertanya → mendiskusikan/menganalisis → merancang/menyusun hasil → saling memeriksa), menyebut langsung unsur pada `stimulusText`.',
           '- `tasks`: 4–6 tugas bertahap dari mudah (C2: menemukan informasi dari stimulus) → sedang (C3–C4: membandingkan, mengelompokkan, atau menganalisis bukti dari stimulus) → menantang/HOTS (C5–C6: memberi alasan kritis, memperbaiki, atau menciptakan gagasan/produk asli). Setiap tugas memiliki `responseHint` sebagai pancingan berpikir siswa (bukan bocoran jawaban).',
           '- `workspaceTable`: tabel kerja siap cetak dengan `title`, `columns` yang spesifik untuk topik (bukan kolom generik "No | Aspek | Keterangan"), dan 3–5 `rows` berisi pemandu baris di kolom pertama serta ruang kosong/petunjuk singkat di kolom lain untuk diisi siswa.',
@@ -2484,6 +2663,7 @@ async function startServer() {
           '3. Set `includePresentationRubric: true` dan isi `presentationCriteria` (bobot total 100) HANYA jika TP secara eksplisit menuntut keterampilan berbicara/presentasi/unjuk kerja lisan. Jika tidak, set `false` dan `presentationCriteria: []` lalu jelaskan alasannya di `presentationRationale`.',
           '4. Cantumkan rumus transparan: "Nilai akhir = (Skor perolehan / Skor maksimal) × 100" di `scoreFormulaNote`, serta catatan praktis penskoran untuk guru di `teacherScoringNotes` (cara memberi umpan balik manusiawi tanpa menjatuhkan kepercayaan diri siswa).',
           HUMAN_INDONESIAN_STYLE_RULE,
+          teacherStimulusRule,
         ].join('\n'),
         alignment: [
           'Anda adalah auditor kualitas perangkat ajar (Learning Alignment Checker) yang jujur, teliti, dan berpihak pada guru.',
@@ -2496,6 +2676,7 @@ async function startServer() {
           '6. Asesmen & LKPD → Rubrik Penilaian',
           'ATURAN KEJUJURAN: Beri status "Sesuai" | "Perlu perbaikan" | "Belum terukur". JANGAN pernah memberi "Sesuai" bila komponen kosong, terlalu umum/template, KKO TP tidak muncul di asesmen/rubrik, atau alokasi waktu tidak realistis. Tulis temuan dan rekomendasi perbaikan yang spesifik dan mudah ditindaklanjuti guru.',
           HUMAN_INDONESIAN_STYLE_RULE,
+          teacherStimulusRule,
         ].join('\n'),
       };
 
@@ -2702,6 +2883,11 @@ async function startServer() {
             engine: 'ai',
           },
         };
+      }
+
+      // Preserve teacher-provided stimulus verbatim in LKPD output so it stays >= 300 words
+      if (moduleKey === 'lkpd' && teacherStimulusText) {
+        parsed.stimulusText = teacherStimulusText;
       }
 
       // Normalize LKPD table rows into Firestore-safe objects ({ cells: string[] }[])
