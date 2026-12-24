@@ -833,7 +833,7 @@ export function CpTpAtpMatrixView({
         },
         (sec) =>
           setCreatingTpText(
-            `AI merumuskan TP mendalam untuk elemen "${row.element || 'baris ini'}"... (${sec} dtk)`,
+            `AI merumuskan TP berdasarkan kata kunci CP... (${sec} dtk)`,
           ),
         controller.signal,
       );
@@ -1055,7 +1055,10 @@ export function CpTpAtpMatrixView({
         })),
         desiredCount: Math.max(4, Math.min(8, activeTps.length > 0 ? activeTps.length + 3 : 5)),
       },
-      (sec) => setGenProgressText(`Menyusun ATP mendalam dari mudah ke sulit... (${sec} dtk)`),
+      (sec) =>
+        setGenProgressText(
+          `Menyusun alur proses ATP dari TP terpilih (mudah ke sulit) sesuai Elemen... (${sec} dtk)`,
+        ),
       controller.signal,
     );
 
@@ -1101,7 +1104,7 @@ export function CpTpAtpMatrixView({
     }
 
     setFilteringRowId(row.id);
-    setFilterProgressText('AI menganalisis kesesuaian TP dengan elemen...');
+    setFilterProgressText('AI membedah kata kunci CP untuk memilih TP...');
     filterAbortRef.current?.abort();
     const controller = new AbortController();
     filterAbortRef.current = controller;
@@ -1130,7 +1133,7 @@ export function CpTpAtpMatrixView({
           indicators: tp.indicators || '',
         })),
       },
-      (sec) => setFilterProgressText(`Menganalisis kesesuaian TP dengan elemen... (${sec} dtk)`),
+      (sec) => setFilterProgressText(`Menganalisis kata kunci CP terhadap TP... (${sec} dtk)`),
       controller.signal,
     );
 
@@ -1159,7 +1162,7 @@ export function CpTpAtpMatrixView({
     const now = new Date().toISOString();
     const summaryText =
       res.data.summary ||
-      `${matchedIdsClean.length} dari ${linkedTps.length} TP cocok dengan elemen "${row.element || 'baris ini'}".`;
+      `${matchedIdsClean.length} dari ${linkedTps.length} TP cocok dengan kata kunci CP pada baris ini.`;
 
     const nextRow: CpTpAtpMatrixRow = {
       ...row,
@@ -1173,22 +1176,22 @@ export function CpTpAtpMatrixView({
     updateRow(row.id, () => nextRow);
 
     if (matchedIdsClean.length === 0) {
-      if (row.element.trim() || row.cpText.trim()) {
+      if (row.cpText.trim() || row.element.trim()) {
         notify(
           'info',
-          `Belum ada TP sesuai elemen "${row.element || 'baris ini'}". AI otomatis membuatkan TP baru & menyimpannya ke Kelola TP...`,
+          `Belum ada TP yang cocok dengan kata kunci CP baris ini. AI otomatis merumuskan TP baru dari CP & menyimpannya ke Kelola TP...`,
         );
         await runGenerateMissingElementTp(nextRow, linkedTps);
       } else {
         notify(
           'info',
-          `Dari ${linkedTps.length} TP pada materi ini, belum ada yang dinilai sesuai elemen "${row.element || 'baris ini'}". Klik "Pilih TP" untuk meninjau alasan AI.`,
+          `Dari ${linkedTps.length} TP pada materi ini, belum ada yang cocok dengan kata kunci CP. Klik "Pilih TP" untuk meninjau alasan AI.`,
         );
       }
     } else {
       notify(
         'success',
-        `AI menampilkan ${matchedIdsClean.length} dari ${linkedTps.length} TP yang sesuai elemen "${row.element || 'baris ini'}".`,
+        `AI menampilkan ${matchedIdsClean.length} dari ${linkedTps.length} TP berdasarkan analisis kata kunci CP.`,
       );
     }
     return true;
@@ -1245,7 +1248,7 @@ export function CpTpAtpMatrixView({
               <AutoSaveIndicator status={saveStatus} lastSavedAt={lastSavedAt} />
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Elemen & CP diisi manual → Materi Esensial dipilih dari Kelola Materi Pembelajaran → TP otomatis disaring AI sesuai elemen → ATP disusun mendalam mengacu TP secara urut (mudah ke sulit).
+              Elemen &amp; CP diisi manual → Materi Esensial dipilih → <strong>TP</strong> disaring/dibuat AI mengacu <strong>kata kunci CP</strong> (bukan Elemen) → <strong>ATP</strong> disusun dari <strong>TP terpilih</strong> secara urut (termudah ke tersulit) dengan bahasa proses sesuai <strong>Elemen</strong>.
             </p>
           </div>
 
@@ -1609,8 +1612,8 @@ export function CpTpAtpMatrixView({
                               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                               <span>
                                 {creatingTpRowId === row.id
-                                  ? creatingTpText || 'AI sedang membuat & menyimpan TP baru sesuai elemen...'
-                                  : filterProgressText || 'Menganalisis kesesuaian TP dengan elemen...'}
+                                  ? creatingTpText || 'AI sedang membuat & menyimpan TP baru dari kata kunci CP...'
+                                  : filterProgressText || 'Menganalisis kata kunci CP terhadap TP...'}
                               </span>
                             </div>
                           ) : activeTps.length === 0 ? (
@@ -1618,8 +1621,7 @@ export function CpTpAtpMatrixView({
                               <p>
                                 {row.aiFilteredAt ? (
                                   <>
-                                    Dari <strong>{linkedTps.length} TP</strong> pada materi ini, belum ada TP yang dinilai sesuai elemen{' '}
-                                    <strong>&ldquo;{row.element || 'baris ini'}&rdquo;</strong>. Klik tombol di bawah agar AI langsung membuat &amp; menyimpan TP baru ke Kelola TP.
+                                    Dari <strong>{linkedTps.length} TP</strong> pada materi ini, belum ada TP yang sesuai dengan kata kunci <strong>CP</strong> pada baris ini. Klik tombol di bawah agar AI langsung merumuskan &amp; menyimpan TP baru berdasarkan CP ke Kelola TP.
                                   </>
                                 ) : (
                                   <>
@@ -1647,15 +1649,14 @@ export function CpTpAtpMatrixView({
 
                           {row.aiFilteredAt && !isFilteringThis && creatingTpRowId !== row.id && (
                             <div className="text-[10.5px] leading-snug text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60 rounded-lg px-2 py-1.5">
-                              <strong>Disaring AI:</strong> {activeTps.length} dari {linkedTps.length} TP sesuai elemen{' '}
-                              {row.element ? `"${row.element}"` : 'baris ini'}.
+                              <strong>Disaring AI (Acuan CP):</strong> {activeTps.length} dari {linkedTps.length} TP sesuai kata kunci CP.
                               {row.aiFilterSummary ? <span className="block mt-0.5 opacity-90">{row.aiFilterSummary}</span> : null}
                             </div>
                           )}
 
-                          {!row.aiFilteredAt && !isFilteringThis && creatingTpRowId !== row.id && !row.element.trim() && !row.cpText.trim() && (
+                          {!row.aiFilteredAt && !isFilteringThis && creatingTpRowId !== row.id && !row.cpText.trim() && (
                             <div className="text-[10.5px] leading-snug text-slate-500 bg-slate-50 dark:bg-slate-800/60 rounded-lg px-2 py-1.5">
-                              Isi <strong>Elemen</strong> atau <strong>CP</strong> terlebih dahulu, lalu klik <strong>Filter TP (AI)</strong> agar hanya TP yang sesuai elemen yang ditampilkan.
+                              Isi rumusan <strong>CP</strong> terlebih dahulu, lalu klik <strong>Filter TP (AI)</strong> agar AI memilih TP berdasarkan kata kunci CP (bukan hanya nama Elemen).
                             </div>
                           )}
 
@@ -1670,7 +1671,7 @@ export function CpTpAtpMatrixView({
                                   onClick={() => handleOpenReplaceModal(row)}
                                   disabled={Boolean(creatingTpRowId) || Boolean(filteringRowId) || Boolean(generatingRowId)}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950 cursor-pointer disabled:opacity-50"
-                                  title="Ganti isi salah satu TP lama yang tidak sesuai elemen di Kelola TP (kode & riwayat nilai tetap aman)"
+                                  title="Ganti isi salah satu TP lama yang tidak sesuai kata kunci CP di Kelola TP (kode & riwayat nilai tetap aman)"
                                 >
                                   <RefreshCw className="w-3 h-3" />
                                   Ganti TP Lama
@@ -1681,7 +1682,7 @@ export function CpTpAtpMatrixView({
                                 onClick={() => void runFilterRowTps(row)}
                                 disabled={Boolean(filteringRowId) || Boolean(creatingTpRowId) || Boolean(generatingRowId)}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950 cursor-pointer disabled:opacity-50"
-                                title="Analisis ulang kesesuaian TP dengan Elemen dan CP menggunakan AI"
+                                title="Analisis kesesuaian TP berdasarkan kata kunci pada rumusan CP (bukan Elemen)"
                               >
                                 <Sparkles className="w-3 h-3" />
                                 Filter TP (AI)
@@ -1780,14 +1781,14 @@ export function CpTpAtpMatrixView({
                         </ol>
                       ) : (
                         <div className="text-xs italic text-slate-400 py-1">
-                          Klik <strong>Generate ATP (AI)</strong> untuk menyusun tahapan proses belajar yang alami (bukan salinan kalimat TP), atau tambah manual.
+                          Klik <strong>Generate ATP (AI)</strong> untuk menyusun alur belajar logis dari <strong>TP terpilih</strong> (termudah → tersulit) dengan bahasa proses sesuai <strong>Elemen</strong>.
                         </div>
                       )}
 
                       {isGeneratingThis && (
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg px-2.5 py-1.5">
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>{genProgressText || 'Menyusun ATP dengan AI...'}</span>
+                          <span>{genProgressText || 'Menyusun alur proses ATP dari TP terpilih...'}</span>
                         </div>
                       )}
 
@@ -1797,6 +1798,7 @@ export function CpTpAtpMatrixView({
                           onClick={() => requestGenerateRowAtp(row)}
                           disabled={Boolean(generatingRowId) || Boolean(filteringRowId) || generatingAll}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          title="Susun ATP mengacu TP terpilih secara urut (termudah ke tersulit) dengan bahasa proses sesuai Elemen"
                         >
                           <Sparkles className="w-3 h-3" />
                           {row.atpSteps.length > 0 ? 'Buat Ulang ATP (AI)' : 'Generate ATP (AI)'}

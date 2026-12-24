@@ -176,8 +176,49 @@ export function filterMatrixTpsLocally(params: {
   tps: LocalTpInput[];
 }): LocalTpFilterResult {
   const { element, cpText, tps } = params;
-  const targetBi = detectBiElementKey(element);
+  const trimmedCp = (cpText || '').trim();
 
+  // Primary rule: when CP text is provided, match TPs directly against keywords in CP (NOT Element label)
+  if (trimmedCp.length > 0) {
+    const cpTokens = tokenize(trimmedCp);
+    const scored = tps.map((tp) => {
+      const tpTokens = tokenize(`${tp.description} ${tp.indicators || ''}`);
+      const matchedKeywords: string[] = [];
+      tpTokens.forEach((tok) => {
+        if (cpTokens.has(tok)) matchedKeywords.push(tok);
+      });
+      return { tp, matchedKeywords, count: matchedKeywords.length };
+    });
+
+    const hasStrong = scored.some((s) => s.count >= 2);
+    const hasAny = scored.some((s) => s.count >= 1);
+    const threshold = hasStrong ? 2 : 1;
+
+    const evaluations: LocalTpEvaluation[] = scored.map(({ tp, matchedKeywords, count }) => {
+      const isMatch = hasAny ? count >= threshold : false;
+      const kwPreview = matchedKeywords.slice(0, 4).join(', ');
+      return {
+        tpId: tp.id,
+        isMatch,
+        reason: isMatch
+          ? `Mode lokal: cocok dengan kata kunci CP (${kwPreview}).`
+          : count > 0
+            ? `Mode lokal: hanya memuat sedikit kata kunci CP (${kwPreview}); periksa manual.`
+            : 'Mode lokal: belum ditemukan kata kunci yang selaras dengan rumusan CP.',
+      };
+    });
+
+    const matchedIds = evaluations.filter((e) => e.isMatch).map((e) => e.tpId);
+    const topKeywords = Array.from(cpTokens).slice(0, 6).join(', ');
+    return {
+      summary: `Mode lokal: ${matchedIds.length} dari ${tps.length} TP cocok berdasarkan kata kunci CP${topKeywords ? ` (${topKeywords})` : ''}.`,
+      matchedIds,
+      evaluations,
+    };
+  }
+
+  // Secondary fallback ONLY when CP text is empty: use Element rules
+  const targetBi = detectBiElementKey(element);
   if (targetBi) {
     const evaluations: LocalTpEvaluation[] = tps.map((tp) => {
       const text = `${tp.description} ${tp.indicators || ''}`;
@@ -203,13 +244,10 @@ export function filterMatrixTpsLocally(params: {
         .sort((a, b) => scores[b] - scores[a])[0];
       const bestOtherScore = scores[bestOther];
 
-      // Determine the dominant verb action right after "mampu/dapat"
-      const leadAction = (
-        text
-          .toLowerCase()
-          .replace(/^.*?\b(?:mampu|dapat)\s+/, '')
-          .slice(0, 48)
-      );
+      const leadAction = text
+        .toLowerCase()
+        .replace(/^.*?\b(?:mampu|dapat)\s+/, '')
+        .slice(0, 48);
       const leadIsTarget = BI_ELEMENT_RULES[targetBi].strongPatterns.some((re) => re.test(leadAction));
       const leadIsOther = (Object.keys(BI_ELEMENT_RULES) as BiElementKey[])
         .filter((k) => k !== targetBi)
@@ -219,83 +257,74 @@ export function filterMatrixTpsLocally(params: {
         return {
           tpId: tp.id,
           isMatch: true,
-          reason: `Mode lokal: aktivitas utama sesuai elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
+          reason: `Mode lokal (CP kosong): aktivitas utama sesuai elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
         };
       }
       if (targetScore >= 3 && targetScore >= bestOtherScore) {
         return {
           tpId: tp.id,
           isMatch: true,
-          reason: `Mode lokal: mengandung aktivitas dominan elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
+          reason: `Mode lokal (CP kosong): mengandung aktivitas elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
         };
       }
       if (targetScore > 0 && bestOtherScore === 0) {
         return {
           tpId: tp.id,
           isMatch: true,
-          reason: `Mode lokal: relevan dengan fokus elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
+          reason: `Mode lokal (CP kosong): relevan dengan elemen ${BI_ELEMENT_RULES[targetBi].label}.`,
         };
       }
       if (bestOtherScore > targetScore) {
         return {
           tpId: tp.id,
           isMatch: false,
-          reason: `Mode lokal: lebih dominan ke elemen ${BI_ELEMENT_RULES[bestOther].label}.`,
+          reason: `Mode lokal (CP kosong): lebih dominan ke elemen ${BI_ELEMENT_RULES[bestOther].label}.`,
         };
       }
       if (leadIsOther) {
         return {
           tpId: tp.id,
           isMatch: false,
-          reason: `Mode lokal: aktivitas utama mengarah ke elemen ${BI_ELEMENT_RULES[leadIsOther].label}.`,
+          reason: `Mode lokal (CP kosong): lebih mengarah ke elemen ${BI_ELEMENT_RULES[leadIsOther].label}.`,
         };
       }
       return {
         tpId: tp.id,
         isMatch: false,
-        reason: `Mode lokal: tidak terdeteksi indikator jelas untuk elemen ${BI_ELEMENT_RULES[targetBi].label} (cek manual bila perlu).`,
+        reason: `Mode lokal (CP kosong): isi kolom CP agar analisis kata kunci lebih akurat.`,
       };
     });
 
     const matchedIds = evaluations.filter((e) => e.isMatch).map((e) => e.tpId);
     return {
-      summary: `Mode lokal: ${matchedIds.length} dari ${tps.length} TP cocok dengan elemen "${element}".`,
+      summary: `Mode lokal (CP kosong): ${matchedIds.length} dari ${tps.length} TP cocok dengan elemen "${element}".`,
       matchedIds,
       evaluations,
     };
   }
 
-  // Generic dynamic matching for non-BI subjects using token overlap against element + CP
-  const refTokens = tokenize(`${element} ${cpText}`);
   const elemTokens = tokenize(element);
   const scored = tps.map((tp) => {
     const tpTokens = tokenize(`${tp.description} ${tp.indicators || ''}`);
     let hits = 0;
-    let elemHits = 0;
     tpTokens.forEach((tok) => {
-      if (refTokens.has(tok)) hits += 1;
-      if (elemTokens.has(tok)) elemHits += 1;
+      if (elemTokens.has(tok)) hits += 1;
     });
-    return { tp, hits, elemHits, total: hits + elemHits * 2 };
+    return { tp, hits };
   });
-
-  const hasAnyHit = scored.some((s) => s.total > 0);
-  const evaluations: LocalTpEvaluation[] = scored.map(({ tp, hits, elemHits, total }) => {
-    const isMatch = hasAnyHit ? total > 0 && (elemHits > 0 || hits >= 2 || scored.every((s) => s.hits < 2)) : true;
-    return {
-      tpId: tp.id,
-      isMatch,
-      reason: isMatch
-        ? hasAnyHit
-          ? 'Mode lokal: memiliki kesamaan konsep utama dengan Elemen/CP.'
-          : 'Mode lokal: ditampilkan sementara (silakan cek ulang manual).'
-        : 'Mode lokal: tidak terdeteksi keterkaitan kata kunci kuat dengan Elemen/CP.',
-    };
-  });
-
+  const hasAnyHit = scored.some((s) => s.hits > 0);
+  const evaluations: LocalTpEvaluation[] = scored.map(({ tp, hits }) => ({
+    tpId: tp.id,
+    isMatch: hasAnyHit ? hits > 0 : true,
+    reason: hasAnyHit
+      ? hits > 0
+        ? 'Mode lokal (CP kosong): cocok dengan istilah elemen.'
+        : 'Mode lokal (CP kosong): tidak cocok dengan istilah elemen.'
+      : 'Mode lokal: isi kolom CP agar analisis kata kunci akurat.',
+  }));
   const matchedIds = evaluations.filter((e) => e.isMatch).map((e) => e.tpId);
   return {
-    summary: `Mode lokal: ${matchedIds.length} dari ${tps.length} TP cocok dengan elemen "${element || 'target'}".`,
+    summary: `Mode lokal (CP kosong): ${matchedIds.length} dari ${tps.length} TP ditampilkan sementara.`,
     matchedIds,
     evaluations,
   };
@@ -564,51 +593,69 @@ export function generateElementTpsLocally(params: {
   subject?: string;
 }): { summary: string; generatedTps: GeneratedElementTp[] } {
   const mat = cleanMaterialLabel(params.materialNames);
-  const biKey = detectBiElementKey(params.element);
-  const elLabel = params.element.trim() || 'target';
+  const trimmedCp = (params.cpText || '').trim().replace(/\s+/g, ' ');
+  const elLabel = params.element.trim() || 'baris ini';
 
+  if (trimmedCp.length > 0) {
+    const cpHint = trimmedCp.length > 150
+      ? trimmedCp.slice(0, 150).replace(/\s+\S*$/, '')
+      : trimmedCp.replace(/\.$/, '');
+    const cpClean = cpHint
+      .replace(/^peserta\s+didik\s+(?:mampu|dapat)\s+/i, '')
+      .trim();
+    const keywords = Array.from(tokenize(trimmedCp)).slice(0, 5).join(', ');
+    return {
+      summary: `Mode lokal merumuskan 1 TP baru berbasis kata kunci CP${keywords ? ` (${keywords})` : ''}.`,
+      generatedTps: [
+        {
+          description: `Peserta didik mampu ${cpClean.charAt(0).toLowerCase()}${cpClean.slice(1)} pada materi ${mat} secara terukur dan sesuai konteks.`,
+          indicators: `Mengidentifikasi kata kunci dan informasi pokok terkait ${mat} sesuai tuntutan CP; Menganalisis serta menerapkan konsep ${mat} berdasarkan kata kunci CP; Menyimpulkan atau menyajikan hasil pemahaman ${mat} secara akurat.`,
+          rationale: `Mode lokal: diturunkan langsung dari kata kunci CP${keywords ? ` (${keywords})` : ''} dan materi ${mat}.`,
+        },
+      ],
+    };
+  }
+
+  const biKey = detectBiElementKey(params.element);
   let item: GeneratedElementTp;
   if (biKey === 'berbicara') {
     item = {
       description: `Peserta didik mampu memaparkan dan mempresentasikan gagasan, pandangan, serta simpulan mengenai ${mat} secara lisan dengan runtut, santun, dan logis di depan audiens serta menanggapi masukan secara kritis.`,
       indicators:
         'Menyusun poin gagasan utama dan fakta pendukung untuk paparan lisan; Mempresentasikan isi materi dengan intonasi, artikulasi, dan bahasa tubuh yang efektif; Menanggapi pertanyaan dan sanggahan audiens secara logis dan santun.',
-      rationale: `Mode lokal: mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
+      rationale: `Mode lokal (CP kosong): mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
     };
   } else if (biKey === 'menyimak') {
     item = {
       description: `Peserta didik mampu menyimak dan menganalisis gagasan, pandangan, informasi penting, serta pesan tersirat dari ${mat} berbentuk teks aural secara cermat dan kritis.`,
       indicators:
         'Mengidentifikasi topik dan informasi eksplisit dari simakan; Membedakan fakta, gagasan pokok, serta sudut pandang pembicara; Menyimpulkan pesan dan makna tersirat berdasarkan keseluruhan simakan.',
-      rationale: `Mode lokal: mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
+      rationale: `Mode lokal (CP kosong): mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
     };
   } else if (biKey === 'membaca') {
     item = {
       description: `Peserta didik mampu membaca dan memirsa ${mat} untuk mengidentifikasi informasi tersurat-tersirat serta menganalisis struktur dan kebahasaannya secara kritis.`,
       indicators:
         'Menemukan informasi tersurat dan gagasan pokok dari teks atau tayangan; Menganalisis struktur, ciri kebahasaan, serta keterkaitan antarbagian; Mengevaluasi dan menyimpulkan makna tersirat secara tepat.',
-      rationale: `Mode lokal: mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
+      rationale: `Mode lokal (CP kosong): mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
     };
   } else if (biKey === 'menulis') {
     item = {
       description: `Peserta didik mampu merancang, menulis, dan menyunting ${mat} secara runtut, padu, serta sesuai struktur dan kaidah kebahasaan yang baku.`,
       indicators:
         'Merancang kerangka dan mengumpulkan data pendukung sesuai topik; Mengembangkan draf teks sesuai struktur dan kaidah kebahasaan; Menyunting isi, kohesi, dan ejaan hingga siap dipublikasikan.',
-      rationale: `Mode lokal: mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
+      rationale: `Mode lokal (CP kosong): mengisi celah elemen ${elLabel} berbasis materi ${mat}.`,
     };
   } else {
-    const cpHint = params.cpText.trim()
-      ? params.cpText.trim().replace(/\s+/g, ' ').slice(0, 140).replace(/\s+\S*$/, '')
-      : `konsep dan keterampilan utama ${mat}`;
     item = {
-      description: `Peserta didik mampu menjelaskan, menganalisis, dan menerapkan ${cpHint.toLowerCase()} melalui materi ${mat} secara runtut sesuai tuntutan elemen ${elLabel}.`,
-      indicators: `Mengidentifikasi konsep dasar dan unsur penting ${mat}; Menganalisis keterkaitan konsep dengan konteks elemen ${elLabel}; Menyimpulkan dan menyajikan hasil pemahaman secara tepat.`,
-      rationale: `Mode lokal: disusun dari Elemen "${elLabel}" dan materi ${mat}.`,
+      description: `Peserta didik mampu menjelaskan, menganalisis, dan menerapkan konsep serta keterampilan utama ${mat} secara runtut sesuai tuntutan pembelajaran.`,
+      indicators: `Mengidentifikasi konsep dasar dan unsur penting ${mat}; Menganalisis keterkaitan konsep dalam konteks nyata; Menyimpulkan dan menyajikan hasil pemahaman secara tepat.`,
+      rationale: `Mode lokal (CP kosong): disusun sementara dari materi ${mat}.`,
     };
   }
 
   return {
-    summary: `Mode lokal merumuskan 1 TP baru untuk mengisi elemen "${elLabel}".`,
+    summary: `Mode lokal (CP kosong): merumuskan 1 TP baru sementara untuk "${elLabel}".`,
     generatedTps: [item],
   };
 }

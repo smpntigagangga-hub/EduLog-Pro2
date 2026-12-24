@@ -1502,24 +1502,33 @@ async function startServer() {
     startTpAtpJob(res, async (ai) => {
       const systemInstruction = [
         'Anda adalah pakar penyusunan Alur Tujuan Pembelajaran (ATP) Kurikulum Merdeka untuk aplikasi EduLog Pro.',
-        'Tugas Anda: menyusun langkah-langkah ATP yang MENDALAM, mengacu kuat pada seluruh TP dan indikatornya, berorientasi PROSES, serta DIURUTKAN SECARA LOGIS DARI YANG MUDAH KE YANG SULIT untuk SATU baris tabel CP–TP–ATP (Elemen | CP | Materi Esensial | TP | ATP).',
+        'Tugas Anda: menyusun langkah-langkah ATP pada SATU baris tabel CP–TP–ATP dengan pembagian peran yang TEGAS:',
+        '1. ACUAN ISI = SELURUH TP TERPILIH (`tpTerkait`) beserta indikatornya — BUKAN mengarang kompetensi baru di luar TP terpilih.',
+        '2. URUTAN = LOGIS DARI YANG TERMUDAH KE YANG TERSULIT (scaffolding Taksonomi Bloom revisi: LOTS → MOTS → HOTS / C1–C2 → C3–C4 → C5–C6).',
+        '3. BAHASA PROSES = DISESUAIKAN DENGAN `elemen` baris ini (modalitas, media, dan bentuk aktivitas belajar proses mengikuti karakter Elemen!).',
         'ATURAN WAJIB:',
-        `1. Hasilkan sekitar ${desiredCount} langkah berurutan (rentang 4–10 langkah sesuai jumlah dan keluasan TP). Pastikan seluruh substansi TP dan indikator pada daftar tpTerkait tercakup tanpa ada yang terlewat.`,
-        '2. URUTAN WAJIB DARI MUDAH KE SULIT (scaffolding Taksonomi Bloom revisi / LOTS → MOTS → HOTS):',
-        '   - Tahap Awal (C1–C2 · Mudah / Fondasi): mengenali konteks, menjelaskan konsep dasar, tujuan, struktur, atau menemukan informasi eksplisit dari materi.',
-        '   - Tahap Tengah (C3–C4 · Sedang / Pendalaman): menerapkan pemahaman, mengklasifikasikan, membandingkan, menelaah hubungan antarunsur, struktur, kaidah bahasa, fakta/opini, atau argumen pendukung yang dirujuk TP.',
-        '   - Tahap Akhir (C5–C6 · Sulit / Penguasaan): mengevaluasi secara kritis, menyimpulkan pesan/makna tersirat, merumuskan gagasan utuh, atau menghasilkan/menyunting/mempresentasikan karya sesuai tuntutan tertinggi TP & elemen.',
-        '   Jika suatu TP langsung menuntut kompetensi tinggi (C4–C6), pecah menjadi tahapan prasyarat yang lebih mudah terlebih dahulu sebelum mencapai puncak kompetensi TP tersebut.',
-        '3. KEDALAMAN & ACUAN TP: Setiap langkah harus kaya dan konkret (~14–28 kata, diakhiri tanda titik) dengan menyebutkan secara spesifik: (a) proses belajar aktif yang dilakukan, (b) unsur/aspek materi yang diambil langsung dari TP/indikator, dan (c) tujuan penalaran atau bukti pemahamannya.',
-        '4. BAHASA ALAMI & OPERASIONAL: Awali LANGSUNG dengan kata kerja operasional aktif yang bervariasi dan meningkat tingkat kesulitannya (contoh urutan: Mengenal/Menjelaskan → Mengidentifikasi → Mengklasifikasikan/Menerapkan → Menganalisis/Membandingkan → Mengevaluasi/Menyimpulkan → Menyusun/Menyunting/Mempresentasikan).',
-        '5. DILARANG mengawali dengan "Peserta didik mampu", "Siswa dapat", atau nomor urut (1., 2., -, •). DILARANG menyalin kalimat TP mentah kata per kata; olah kembali menjadi alur proses belajar yang mengalir namun tetap setia pada substansi TP.',
-        '6. Jaga konsistensi penuh dengan ELEMEN dan CP baris ini (misal elemen "Menyimak" berfokus pada teks aural/didengar; "Membaca dan Memirsa" pada bacaan/visual/multimodal; "Berbicara dan Mempresentasikan" pada komunikasi lisan/diskusi/presentasi; "Menulis" pada perancangan, penulisan, penyuntingan, dan finalisasi teks). Jangan menambah kompetensi di luar dukungan CP/TP.',
-        'CONTOH MUTU YANG DIHARAPKAN (Elemen: Menyimak, Materi: Teks diskusi, Mudah → Sulit):',
-        '- Mengenal dan menjelaskan konsep dasar, tujuan komunikatif, struktur umum, serta ciri kebahasaan teks diskusi sebagai bekal awal memahami isi simakan.',
-        '- Mengidentifikasi isu utama, fakta penting, dan gagasan pokok yang disampaikan pembicara dalam teks diskusi berbentuk teks aural.',
-        '- Mengelompokkan serta membandingkan pandangan pro dan kontra yang muncul beserta alasan atau bukti yang digunakan untuk mendukung masing-masing sudut pandang.',
-        '- Menganalisis kekuatan, kelogisan, dan keterkaitan antara argumen pendukung dan sanggahan dalam teks diskusi yang disimak secara cermat.',
-        '- Mengevaluasi keberimbangan sudut pandang pembicara lalu menyimpulkan pesan, sikap moderat, serta makna tersirat dari keseluruhan simakan teks diskusi.',
+        `1. Hasilkan sekitar ${desiredCount} langkah berurutan (rentang 4–10 langkah sesuai jumlah dan keluasan TP terpilih). Pastikan SELURUH substansi, objek materi, dan indikator dari setiap TP di \`tpTerkait\` terakomodasi tanpa ada yang terlewat.`,
+        '2. URUTAN WAJIB DARI MUDAH KE SULIT:',
+        '   - Tahap Awal (C1–C2 · Mudah / Fondasi): mengenali konteks, memahami konsep dasar, fungsi, struktur, atau menemukan informasi tersurat/eksplisit dari materi pada TP.',
+        '   - Tahap Tengah (C3–C4 · Sedang / Pendalaman): menerapkan konsep, mengklasifikasikan, membandingkan, menghubungkan antarunsur, menelaah struktur/kaidah/argumen/data sesuai tuntutan TP.',
+        '   - Tahap Akhir (C5–C6 · Sulit / Penguasaan): mengevaluasi secara kritis, menyimpulkan pesan/makna tersirat, merumuskan gagasan utuh, atau menghasilkan/menyunting/mempresentasikan sesuai puncak tuntutan TP terpilih.',
+        '   Jika suatu TP langsung menuntut level tinggi (C4–C6), pecah menjadi langkah prasyarat yang lebih mudah terlebih dahulu baru naik menuju puncak kompetensi TP tersebut.',
+        '3. BAHASA MENGARAH KE PROSES & SESUAI ELEMEN:',
+        '   - Jangan menyalin kalimat TP mentah kata per kata! Ubah menjadi kalimat PROSES belajar aktif yang teramati (~15–28 kata, diakhiri tanda titik): (a) kata kerja proses aktif yang meningkat kesulitannya, (b) objek materi spesifik yang diambil dari TP terpilih, dan (c) cara/aktivitas belajar sesuai `elemen` beserta hasil penalaran/bukti pemahamannya.',
+        '   - Penyesuaian proses terhadap `elemen` (wajib terasa jelas di setiap langkah):',
+        '     * Bahasa Indonesia — Menyimak: proses berpusat pada menyimak tuturan/rekaman/audio/pembacaan, mencatat poin penting, membandingkan pandangan pembicara, menyimpulkan isi simakan.',
+        '     * Bahasa Indonesia — Membaca dan Memirsa: proses berpusat pada membaca teks tulis/digital atau memirsa gambar/infografik/video, menandai gagasan, menelaah struktur & kebahasaan, menyimpulkan makna tersurat-tersirat.',
+        '     * Bahasa Indonesia — Berbicara dan Mempresentasikan: proses berpusat pada menyusun poin lisan, berlatih pelafalan/intonasi, berdiskusi, berargumentasi, mempresentasikan di hadapan audiens, menanggapi pertanyaan secara santun.',
+        '     * Bahasa Indonesia — Menulis: proses berpusat pada merancang kerangka, mengumpulkan data/ide, menulis draf sesuai struktur & kaidah, menyunting ejaan/kohesi, merevisi, dan memfinalisasi karya tulis.',
+        '     * Mata pelajaran lain (Matematika, IPA, IPS, Informatika, Bahasa Inggris, dll.): sesuaikan proses, alat/media, dan aktivitas belajarnya dengan karakter khas nama `elemen` pada input.',
+        '4. DILARANG mengawali langkah dengan "Peserta didik mampu", "Siswa dapat", atau nomor urut (1., 2., -, •). Awali LANGSUNG dengan kata kerja operasional aktif yang bervariasi.',
+        '5. Jangan memaksakan kompetensi di luar TP terpilih; gunakan `cp` hanya sebagai pagar konteks agar tidak melenceng.',
+        'CONTOH MUTU (TP: mengidentifikasi & menyimpulkan argumen teks diskusi; Elemen: Menyimak; Mudah → Sulit):',
+        '- Mengenal tujuan komunikatif, ciri umum, serta isu yang lazim diangkat dalam teks diskusi lisan sebelum mulai menyimak.',
+        '- Menyimak teks diskusi berbentuk rekaman/pembacaan untuk menangkap topik utama, fakta penting, dan gagasan pokok pembicara.',
+        '- Mengelompokkan pendapat pro dan kontra yang muncul selama menyimak beserta alasan pendukung masing-masing pihak.',
+        '- Membandingkan kelogisan argumen pendukung dan sanggahan yang terdengar untuk menemukan bagian yang kuat dan kurang berbukti.',
+        '- Mengevaluasi keberimbangan sudut pandang pembicara lalu menyimpulkan pesan serta sikap moderat dari keseluruhan simakan teks diskusi.',
         HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
@@ -1527,11 +1536,11 @@ async function startServer() {
         mataPelajaran: subject,
         fase: phase || undefined,
         kelas: className || undefined,
-        elemen: element || '(Belum diisi)',
-        cp: cpText || '(Belum diisi)',
+        elemenPenyesuaianProses: element || '(Belum diisi)',
+        cpKonteks: cpText || '(Belum diisi)',
         materiEsensial: materialNames,
         deskripsiMateri: materialDescriptions.length > 0 ? materialDescriptions : undefined,
-        tpTerkait: tps.map((t) => ({
+        tpTerpilihAcuanUtama: tps.map((t) => ({
           code: t.code || undefined,
           description: t.description,
           indicators: t.indicators || undefined,
@@ -1541,7 +1550,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Susun langkah ATP yang mendalam, mengacu kuat pada seluruh TP dan indikator, berbahasa guru yang alami (bukan template), serta berurutan logis dari mudah ke sulit (LOTS -> MOTS -> HOTS) untuk satu baris tabel berikut:\n${prompt}`,
+        input: `Susun alur langkah ATP yang logis dari termudah ke tersulit (LOTS -> MOTS -> HOTS), mengacu UTAMA pada tpTerpilihAcuanUtama, dengan bahasa yang mengarah ke PROSES belajar dan disesuaikan dengan elemenPenyesuaianProses:\n${prompt}`,
         generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
@@ -1620,27 +1629,30 @@ async function startServer() {
 
     startTpAtpJob(res, async (ai) => {
       const systemInstruction = [
-        'Anda adalah analis kesesuaian Tujuan Pembelajaran (TP) Kurikulum Merdeka untuk aplikasi EduLog Pro.',
-        'Tugas Anda: menyaring daftar TP dari suatu materi esensial agar HANYA TP yang benar-benar sesuai dengan ELEMEN dan CP pada baris tabel ini yang diberi nilai isMatch = true.',
-        'PRINSIP ANALISIS SUBSTANSI (WAJIB):',
-        '1. Nilai setiap TP SATU PER SATU berdasarkan aktivitas belajar dan kompetensi UTAMA yang dominan — jangan hanya mencocokkan kata yang muncul sepintas!',
-        '2. Untuk Bahasa Indonesia (jika relevan):',
-        '   - Menyimak: fokus teks aural/lisan yang didengarkan atau dibacakan (memahami, mengidentifikasi, menganalisis, menyimpulkan simakan).',
-        '   - Membaca dan Memirsa: fokus teks tulis, cetak, digital, grafik, gambar, atau video yang dibaca/dipirsa.',
-        '   - Berbicara dan Mempresentasikan: fokus menyampaikan gagasan lisan, berdiskusi, berargumentasi, menceritakan kembali, mempresentasikan.',
-        '   - Menulis: fokus merancang, menyusun, mengembangkan, menulis, menyunting, merevisi karya tulis.',
-        '   (Jika satu TP menggabungkan keterampilan umum seperti "berdasarkan teks yang dibaca, didengar, atau disimak", tetap evaluasi kompetensi/tujuan utamanya dan apakah sangat relevan dengan elemen/CP baris ini.)',
-        '3. Untuk mata pelajaran lain (Matematika, IPA, IPS, Informatika, Bahasa Inggris, dll.), gunakan nama elemen dan rumusan CP dari input sebagai acuan utama.',
-        '4. SANGAT WAJIB: tidak semua TP harus cocok! Bisa saja dari 5 TP hanya 1, 2, 3, atau bahkan 0 TP yang cocok dengan elemen tersebut. Jangan memaksakan TP yang jelas milik elemen lain menjadi true.',
-        '5. Evaluasi SELURUH tpId pada input tanpa terlewat satu pun dan berikan alasan singkat (maksimal 15 kata) yang jelas dalam Bahasa Indonesia alami.',
+        'Anda adalah analis kesesuaian Tujuan Pembelajaran (TP) terhadap Capaian Pembelajaran (CP) Kurikulum Merdeka untuk aplikasi EduLog Pro.',
+        'ATURAN UTAMA MUTLAK: Penentuan TP yang dipakai pada baris tabel CP–TP–ATP ini WAJIB MENGACU KEPADA RUMUSAN `cpTarget` (CAPAIAN PEMBELAJARAN), BUKAN MENGACU PADA LABEL `elemenKonteks`!',
+        'Selama `cpTarget` terisi, abaikan asumsi generik dari nama Elemen dan bedah TEKS `cpTarget` secara sangat detail.',
+        'TAHAP ANALISIS KATA KUNCI CP (WAJIB DILAKUKAN DALAM PENALARAN ANDA):',
+        '1. Pecah `cpTarget` menjadi daftar kata kunci & frasa inti:',
+        '   a) Kata kerja kompetensi / proses berpikir (misal: memahami, mengidentifikasi, menganalisis, mengevaluasi, menginterpretasi, membandingkan, mengungkapkan, mempresentasikan, menulis, merancang, menyimpulkan, dsb.).',
+        '   b) Objek / jenis teks / konten / konsep / modalitas yang secara eksplisit tertulis di `cpTarget` (misal: gagasan/pikiran/pandangan/arahan/pesan, teks aural/monolog/dialog/siniar, teks tulis/visual/audiovisual/infografik, teks sastra/fiksi/nonfiksi, fakta dan opini, struktur, unsur intrinsik, kaidah kebahasaan, konteks sosial/budaya, bilangan/aljabar/data/eksperimen, dsb.).',
+        '   c) Konteks, tujuan, atau standar kualitas capaian yang tertulis di `cpTarget` (misal: akurat, kritis, reflektif, logis, santun, kreatif, efektif, bermakna, berbagai tipe teks, dsb.).',
+        '2. Bandingkan SETIAP TP pada `daftarTp` satu per satu terhadap kata kunci & substansi spesifik `cpTarget` tersebut:',
+        '   - Beri `isMatch = true` HANYA bila kompetensi inti (KKO) dan/atau objek/modalitas/tujuan TP benar-benar didukung oleh kata kunci eksplisit maupun makna substantif di dalam `cpTarget`.',
+        '   - Beri `isMatch = false` bila TP menuntut kompetensi, objek, atau modalitas yang TIDAK tercakup oleh kata kunci di `cpTarget` — meskipun nama elemennya tampak sama atau mirip!',
+        '   - Sebaliknya, bila suatu TP sangat cocok dengan kata kunci spesifik di dalam `cpTarget`, beri `isMatch = true` meski sekilas terlihat lintas-elemen.',
+        '3. HANYA jika `cpTarget` benar-benar kosong (`"(Tidak diisi)"`), barulah gunakan `elemenKonteks` sebagai acuan sementara.',
+        '4. SANGAT WAJIB: Tidak semua TP harus cocok! Bisa saja hanya 1, 2, sebagian, atau 0 TP yang cocok dengan kata kunci CP baris ini. Jangan memaksakan TP yang tidak didukung `cpTarget`.',
+        '5. Evaluasi SELURUH `tpId` tanpa terlewat satu pun. Pada `reason` (maksimal ~20 kata), SEBUTKAN KATA KUNCI SPESIFIK DARI `cpTarget` yang cocok atau yang tidak ditemukan/berbeda dengan TP tersebut dalam Bahasa Indonesia alami.',
+        '6. Pada `summary`, ringkas kata kunci utama CP yang menjadi dasar penyaringan serta jumlah TP yang sesuai.',
       ].join('\n');
 
       const prompt = JSON.stringify({
         mataPelajaran: subject,
         fase: phase || undefined,
         kelas: className || undefined,
-        elemenTarget: element || '(Tidak diisi)',
-        cpTarget: cpText || '(Tidak diisi)',
+        cpTargetAcuanUtama: cpText || '(Tidak diisi)',
+        elemenKonteksHanyaBilaCpKosong: element || '(Tidak diisi)',
         materiEsensial: materialNames,
         daftarTp: tps,
       });
@@ -1648,7 +1660,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Saring TP berikut yang benar-benar sesuai dengan elemen dan CP target:\n${prompt}`,
+        input: `Bedah secara teliti setiap kata kunci pada cpTargetAcuanUtama (BUKAN sekadar nama elemen), lalu saring daftarTp yang benar-benar sesuai dengan kata kunci dan substansi CP tersebut:\n${prompt}`,
         generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
@@ -1680,7 +1692,7 @@ async function startServer() {
           return {
             tpId,
             isMatch: Boolean(obj.isMatch),
-            reason: String(obj.reason ?? '').trim().slice(0, 180),
+            reason: String(obj.reason ?? '').trim().slice(0, 240),
           };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -1695,15 +1707,15 @@ async function startServer() {
           evaluations.push({
             tpId: tp.id,
             isMatch: false,
-            reason: 'Belum dinilai sesuai elemen oleh AI; periksa manual jika relevan.',
+            reason: 'Belum dinilai sesuai kata kunci CP oleh AI; periksa manual jika relevan.',
           });
         }
       });
 
       const matchedIds = evaluations.filter((e) => e.isMatch).map((e) => e.tpId);
       const summary =
-        String(parsed.summary ?? '').trim().slice(0, 300) ||
-        `${matchedIds.length} dari ${tps.length} TP dinilai sesuai dengan elemen "${element || 'target'}".`;
+        String(parsed.summary ?? '').trim().slice(0, 320) ||
+        `${matchedIds.length} dari ${tps.length} TP dinilai sesuai dengan kata kunci CP pada baris ini.`;
 
       return { ok: true, statusCode: 200, data: { summary, matchedIds, evaluations } };
     });
@@ -1745,16 +1757,17 @@ async function startServer() {
     startTpAtpJob(res, async (ai) => {
       const systemInstruction = [
         'Anda adalah pakar perumusan Tujuan Pembelajaran (TP) Kurikulum Merdeka untuk aplikasi EduLog Pro.',
-        'KONDISI: Pada materi esensial yang dipilih guru, belum ada satupun TP yang sesuai dengan ELEMEN dan CP pada baris ini.',
-        `TUGAS: Rumuskan ${desiredCount} Tujuan Pembelajaran (TP) BARU yang MENDALAM, spesifik, terukur, dan 100% selaras dengan ELEMEN, CP, dan MATERI ESENSIAL tersebut.`,
+        'KONDISI: Pada materi esensial yang dipilih guru, belum ada TP yang sesuai dengan kata kunci pada RUMUSAN CP (`cpTargetAcuanUtama`) di baris ini.',
+        `TUGAS: Rumuskan ${desiredCount} Tujuan Pembelajaran (TP) BARU yang MENDALAM, spesifik, terukur, dan diturunkan LANGSUNG dari kata kunci pada \`cpTargetAcuanUtama\` (BUKAN sekadar mengacu label \`elemenKonteks\`) dipadukan dengan \`materiEsensial\`.`,
         'ATURAN MUTLAK:',
-        '1. Rumusan TP wajib diawali dengan "Peserta didik mampu..." dan menggunakan kata kerja operasional (KKO) yang mencerminkan AKTIVITAS UTAMA elemen target secara tegas.',
-        '   - Bahasa Indonesia: Menyimak (menyimak teks aural/didengar/dibacakan); Membaca dan Memirsa (membaca/memirsa teks tulis/visual/multimodal); Berbicara dan Mempresentasikan (memaparkan, berdiskusi, berargumentasi, mempresentasikan secara lisan di depan audiens); Menulis (merancang, menulis, menyunting, merevisi tulisan).',
-        '   - Mata pelajaran lain: ikuti fokus spesifik elemen dan rumusan CP input.',
-        '2. TP harus MENDALAM dan operasional: memuat kompetensi utama (KKO tepat) + lingkup materi spesifik dari `materiEsensial` + konteks/tujuan atau kualitas capaian.',
-        '3. Sertakan 2–3 `indicators` konkret yang dipisahkan tanda titik koma (;), tersusun logis dari MUDAH ke SULIT (misal: mengidentifikasi/menyiapkan -> menganalisis/menyusun -> mengevaluasi/menyampaikan secara kritis).',
-        '4. DILARANG mengulang substansi TP yang sudah ada di `existingTps` — buat TP yang benar-benar mengisi celah elemen target.',
-        '5. Jaga agar `description` padat dan jelas (sekitar 18–35 kata, maksimal 500 karakter) dan siap masuk ke halaman Kelola TP & buku nilai.',
+        '1. Bedah terlebih dahulu kata kunci penting di `cpTargetAcuanUtama`: (a) kata kerja kompetensi/kognitif, (b) objek/jenis informasi/teks/modalitas, dan (c) konteks/tujuan/kualitas capaian.',
+        '2. Turunkan kata kunci CP tersebut secara nyata ke dalam rumusan TP baru yang diawali "Peserta didik mampu..." — gunakan KKO yang setia dengan tuntutan CP (jangan mengarang kompetensi di luar CP dan jangan hanya menulis kalimat generik berdasarkan nama elemen!).',
+        '3. HANYA bila `cpTargetAcuanUtama` benar-benar kosong (`"(Belum diisi)"`), barulah gunakan `elemenKonteks` sebagai acuan sementara.',
+        '4. Padukan lingkup materi spesifik dari `materiEsensial` dan `deskripsiMateri` agar TP konkret dan siap langsung dipakai mengajar serta dinilai.',
+        '5. Sertakan 2–3 `indicators` konkret yang dipisahkan tanda titik koma (;), tersusun logis dari MUDAH ke SULIT, dan mengarah langsung pada penguasaan kata kunci CP tersebut.',
+        '6. Pada `rationale`, sebutkan secara eksplisit kata kunci dari `cpTargetAcuanUtama` yang menjadi dasar perumusan TP ini.',
+        '7. DILARANG mengulang substansi TP yang sudah ada di `existingTpsYangBelumSesuaiCp`.',
+        '8. Jaga agar `description` padat, alami, dan jelas (sekitar 18–35 kata, maksimal 500 karakter) untuk masuk ke Kelola TP & buku nilai.',
         HUMAN_INDONESIAN_STYLE_RULE,
       ].join('\n');
 
@@ -1762,17 +1775,17 @@ async function startServer() {
         mataPelajaran: subject,
         fase: phase || undefined,
         kelas: className || undefined,
-        elemenTarget: element || '(Belum diisi)',
-        cpTarget: cpText || '(Belum diisi)',
+        cpTargetAcuanUtama: cpText || '(Belum diisi)',
+        elemenKonteksHanyaBilaCpKosong: element || '(Belum diisi)',
         materiEsensial: materialNames,
         deskripsiMateri: materialDescriptions.length > 0 ? materialDescriptions : undefined,
-        existingTpsYangBelumSesuaiElemen: existingTps,
+        existingTpsYangBelumSesuaiCp: existingTps,
       });
 
       const interaction = await ai.interactions.create({
         model: AI_DEEP_MODEL,
         system_instruction: systemInstruction,
-        input: `Buatkan ${desiredCount} TP baru yang mendalam, operasional, alami, dan sesuai persis dengan elemen & CP target berikut:\n${prompt}`,
+        input: `Bedah kata kunci pada cpTargetAcuanUtama (BUKAN sekadar nama elemen), lalu buatkan ${desiredCount} TP baru yang mendalam, operasional, alami, dan diturunkan langsung dari kata kunci CP serta materiEsensial berikut:\n${prompt}`,
         generation_config: AI_DEEP_THINKING_CONFIG,
         store: false,
         response_format: {
