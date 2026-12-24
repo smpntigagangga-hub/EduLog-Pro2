@@ -2434,7 +2434,7 @@ function EduLogApp() {
             return true;
           }
 
-          if (existingDoc && writeCode === 'permission-denied') {
+          if (writeCode === 'permission-denied') {
             let serverDoc: Record<string, unknown> | null = null;
             try {
               serverDoc = await fetchCloudDocRaw('lessonPlans', cleanRpp.id);
@@ -2557,7 +2557,11 @@ function EduLogApp() {
     } catch (err) {
       console.error('Gagal menyimpan RPP/RPM:', err);
       const code = extractFirestoreErrorCode(err);
-      const message = formatSaveErrorMessage(err, 'Gagal menyimpan RPP/RPM. Silakan coba lagi.');
+      const baseMessage = formatSaveErrorMessage(err, 'Gagal menyimpan RPP/RPM. Silakan coba lagi.');
+      const message =
+        code && code !== 'unknown' && !baseMessage.toLowerCase().includes(code.toLowerCase())
+          ? `${baseMessage} (kode: ${code})`
+          : baseMessage;
       if (mode === 'cloud' && currentUser) {
         void recordFailedCloudWrite({
           userId: currentUser.uid,

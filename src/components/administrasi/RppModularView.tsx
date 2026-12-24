@@ -611,7 +611,7 @@ export function RppModularView({
 
   // Debounced auto-save: fires only while in 'waiting' state, serialized through drainSaveQueue
   useEffect(() => {
-    if (viewMode !== 'editor' || !draft || saveState !== 'waiting' || generatingKey) return;
+    if (viewMode !== 'editor' || !draft || saveState !== 'waiting' || generatingKey || generatingStimulus) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       const current = latestDraftRef.current;
@@ -627,7 +627,7 @@ export function RppModularView({
         autoSaveTimerRef.current = null;
       }
     };
-  }, [draft, saveState, viewMode, generatingKey, persistDraft]);
+  }, [draft, saveState, viewMode, generatingKey, generatingStimulus, persistDraft]);
 
   useEffect(() => {
     return () => {
@@ -806,7 +806,7 @@ export function RppModularView({
     if (isStaticHostWithoutBackend()) {
       notify(
         'error',
-        'Fitur Generate Stimulus AI (min. 300 kata) memerlukan server backend aktif dengan GEMINI_API_KEY. Anda tetap dapat mengetik atau menempel stimulus secara manual.',
+        'Halaman ini sedang dibuka dari hosting statis GitHub Pages tanpa alamat backend AI. Buka EduLog Pro melalui URL server AI Studio yang aktif (sudah memiliki GEMINI_API_KEY), atau atur variabel VITE_API_BASE_URL di GitHub Actions dan ALLOWED_ORIGINS di server. Anda tetap dapat mengetik/menempel stimulus secara manual.',
       );
       return;
     }
@@ -890,7 +890,7 @@ export function RppModularView({
       } else {
         notify(
           'error',
-          `Stimulus (${words} kata) sudah tampil di editor & cadangan perangkat, namun belum tersimpan ke database. Tekan Coba Simpan Lagi.`,
+          `Stimulus (${words} kata) sudah tampil di editor & cadangan perangkat, namun belum tersimpan ke database. Periksa pesan gagal menyimpan di bagian atas lalu tekan Coba Simpan Lagi.`,
         );
       }
     } finally {
